@@ -38,6 +38,67 @@ const COORDINATOR_ACCOUNTS = {
 };
 let authSession = loadAuthSession();
 
+// Webs de análisis de cada equipo (post partido, equipo propio, previas). Solo se enlazan con sesión iniciada.
+const TEAM_ANALYSIS_WEBS = {
+  "ce-ferreries-regional-preferente": {
+    label: "División de Honor (Regional)",
+    url: "https://claude.ai/artifact/GoqbYkLugvHZDAWUDGmZVE",
+    description: "Informe de cada partido, análisis de nuestro equipo, modelo de juego y cómo mejorar."
+  },
+  "ce-ferreries-juvenil-nacional": {
+    label: "Juvenil Nacional",
+    url: "https://claude.ai/artifact/FV8RmkgHiT1866YSUaHtZH",
+    description: "Previas de rival, post partido, evolución del equipo y vídeos."
+  },
+  "ce-ferreries-juvenil-preferente-b": {
+    label: "Juvenil Preferente (Juvenil B)",
+    url: "https://claude.ai/artifact/TEc2ZHgQ3e5pbdL7gc49U2",
+    description: "Previas, post partido y seguimiento de la temporada."
+  }
+};
+
+function isClubCoordinator() {
+  if (!authSession?.access_token) return false;
+  const email = authSession.user?.email?.toLocaleLowerCase("es") || "";
+  if (email === ADMIN_EMAIL) return true;
+  if (authSession.user?.app_metadata?.club_role === "coordinator") return true;
+  return Object.values(COORDINATOR_ACCOUNTS).some((account) => account.email === email);
+}
+
+function analysisWebFor(teamId) {
+  return authSession?.access_token ? TEAM_ANALYSIS_WEBS[teamId] || null : null;
+}
+
+function renderAnalysisWebPanels() {
+  if (!authSession?.access_token) return "";
+  const own = analysisWebFor(state.activeTeamId);
+  const ownPanel = own
+    ? `<section class="panel analysis-web-panel"><h3>Análisis del cuerpo técnico</h3>
+        <p class="meta">${escapeHtml(own.description)}</p>
+        <a class="primary-button analysis-web-button" href="${escapeAttr(own.url)}" target="_blank" rel="noopener">Abrir la web de análisis &#8599;</a>
+      </section>`
+    : "";
+  const clubPanel = isClubCoordinator()
+    ? `<section class="panel analysis-web-panel"><h3>Webs de análisis del club</h3>
+        <p class="meta">Acceso directo para el coordinador a la web de cada equipo.</p>
+        <ul class="analysis-web-list">${Object.entries(TEAM_ANALYSIS_WEBS).map(([teamId, web]) => `
+          <li${teamId === state.activeTeamId ? ' class="current"' : ""}><div><strong>${escapeHtml(web.label)}</strong><span class="meta">${escapeHtml(web.description)}</span></div>
+          <a class="secondary-button" href="${escapeAttr(web.url)}" target="_blank" rel="noopener">Abrir &#8599;</a></li>`).join("")}
+        </ul>
+      </section>`
+    : "";
+  if (!ownPanel && !clubPanel) return "";
+  return `<div class="analysis-grid analysis-web-grid">${ownPanel}${clubPanel}</div>`;
+}
+
+function updateAnalysisWebLink() {
+  const link = document.getElementById("analysis-web-link");
+  if (!link) return;
+  const web = analysisWebFor(state?.activeTeamId);
+  link.hidden = !web;
+  if (web) link.href = web.url;
+}
+
 function loadAuthSession() {
   try {
     const session = JSON.parse(localStorage.getItem(AUTH_SESSION_KEY));
@@ -2940,6 +3001,7 @@ function applyAccessMode() {
   });
   toolbarTeamSelector.disabled = false;
   document.querySelectorAll(".staff-only").forEach((item) => { item.hidden = !authSession?.access_token; });
+  updateAnalysisWebLink();
   contextActionButton.hidden = !editable;
   addMatchVideoButton.hidden = !editable;
 }
@@ -4993,6 +5055,7 @@ function renderSummaryTab() {
         <section class="panel"><h3>Próximo partido</h3>${nextHtml}</section>
         <section class="panel wide"><h3>Evolución de puntos</h3>${chart}${form ? `<p class="meta">Últimos partidos: ${form}</p>` : ""}</section>
       </div>
+      ${renderAnalysisWebPanels()}
       <div class="analysis-grid analysis-grid-3">
         <section class="panel"><h3>Más minutos</h3>
           ${topMinutes.length ? barList(topMinutes, "minutes", "'") : `<div class="empty-state">Sin minutos registrados.</div>`}
