@@ -3065,11 +3065,11 @@ function applyAccessMode() {
   updateLoginButtons();
   document.querySelectorAll(".main-content input, .main-content textarea, .main-content select").forEach((control) => {
     // Elegir jugadores en el comparador es solo consulta: también para visitantes.
-    control.disabled = control.matches("[data-compare-slot]") ? false : !editable;
+    control.disabled = control.matches("[data-compare-slot], [data-scout-filter]") ? false : !editable;
   });
   document.querySelectorAll(".main-content button").forEach((button) => {
     const navigationOnly = button.matches(
-      "[data-open-player], [data-open-match], [data-player-tab], [data-detail-tab], [data-statistics-tab], [data-matches-tab], [data-copy-calendar], #back-to-matches"
+      "[data-open-player], [data-open-match], [data-player-tab], [data-detail-tab], [data-statistics-tab], [data-matches-tab], [data-copy-calendar], [data-scout-open-match], #back-to-matches"
     );
     if (!navigationOnly) button.disabled = !editable;
   });
@@ -3100,7 +3100,7 @@ function normalizedMainView() {
 
 function pageTitleForView(view) {
   if (view === "statistics") {
-    const statisticsTitles = { summary: "Resumen", players: "Estadísticas", compare: "Comparar jugadores", participation: "Participación", trainings: "Entrenamientos" };
+    const statisticsTitles = { summary: "Resumen", players: "Estadísticas", compare: "Comparar jugadores", participation: "Participación", trainings: "Entrenamientos", scouting: "Seguimiento de rivales" };
     return statisticsTitles[statisticsTab] || "Estadísticas";
   }
   const titles = {
@@ -4610,7 +4610,7 @@ function renderMatchDetail() {
   }
   state.selectedMatchId = item.id;
 
-  const detailTab = !canEdit() && ["plan", "information", "video"].includes(state.activeDetailTab) ? "lineup" : state.activeDetailTab;
+  const detailTab = !canEdit() && ["plan", "information", "video", "rival"].includes(state.activeDetailTab) ? "lineup" : state.activeDetailTab;
   views.detail.innerHTML = `
     <div class="detail-header">
       <div class="detail-title">
@@ -4631,6 +4631,7 @@ function renderMatchDetail() {
       ${canEdit() ? `<button class="detail-tab ${detailTab === "information" ? "active" : ""}" data-detail-tab="information" type="button">Información del partido</button>
       <button class="detail-tab ${detailTab === "video" ? "active" : ""}" data-detail-tab="video" type="button">Vídeo</button>` : ""}
       <button class="detail-tab ${detailTab === "stats" ? "active" : ""}" data-detail-tab="stats" type="button">Estadísticas</button>
+      ${canEdit() ? `<button class="detail-tab ${detailTab === "rival" ? "active" : ""}" data-detail-tab="rival" type="button">Seguir rivales</button>` : ""}
     </div>
     <div id="detail-body"></div>
   `;
@@ -4651,6 +4652,7 @@ function renderMatchDetail() {
   else if (detailTab === "information" && canEdit()) renderMatchInformation(item, body);
   else if (detailTab === "video" && canEdit()) renderMatchVideo(item, body);
   else if (detailTab === "stats") renderMatchStats(item, body);
+  else if (detailTab === "rival" && canEdit()) renderRivalScouting(item, body);
   else renderLineupEditor(item, body);
 }
 
@@ -5361,6 +5363,322 @@ function bindTrainingsTab() {
   });
 }
 
+// ---------- Seguimiento de jugadores rivales (interno: solo cuerpo técnico) ----------
+// state.scouting = [{ id, teamId (nuestro equipo que lo vio), matchId, date, club, name, dorsal,
+//                     position, foot, rating (1-5, 0 = sin valorar), note, createdAt, updatedAt }]
+// Cada apunte es una observación; la lista «Seguimiento» junta las de un mismo jugador.
+// La base de datos solo entrega a cada entrenador sus apuntes, y al coordinador y al administrador
+// todos. Los visitantes no ven nada (ver supabase-permisos.sql).
+const SCOUT_POSITIONS = ["Portero", "Defensa", "Centrocampista", "Delantero"];
+const SCOUT_FEET = ["Diestro", "Zurdo", "Ambidiestro"];
+const rivalLineupCache = {};
+let scoutDraft = null;
+let scoutFilters = { team: "", position: "", sort: "rating", q: "" };
+
+function scoutingList() {
+  return Array.isArray(state.scouting) ? state.scouting : [];
+}
+
+function isClubWideViewer() {
+  const email = (authSession?.user?.email || "").toLocaleLowerCase("es");
+  if (email === ADMIN_EMAIL) return true;
+  if (authSession?.user?.app_metadata?.club_role === "coordinator") return true;
+  return Object.values(COORDINATOR_ACCOUNTS).some((account) => account.email === email);
+}
+
+function rivalNameOf(item) {
+  const own = (name) => /ferreries/i.test(String(name || ""));
+  return own(item.home) && !own(item.away) ? item.away : own(item.away) && !own(item.home) ? item.home : item.away;
+}
+
+// "MUÑOZ ARÉVALO, SERGIO LUIS" -> "Sergio Luis Muñoz Arévalo"
+function prettyPersonName(raw) {
+  const text = String(raw || "").replace(/\s+/g, " ").trim();
+  const [surnames, names] = text.includes(",") ? [text.split(",")[0], text.split(",").slice(1).join(",")] : ["", text];
+  return `${names.trim()} ${surnames.trim()}`.trim().toLocaleLowerCase("es")
+    .replace(/(^|[\s'-])(\p{L})/gu, (m, sep, letter) => sep + letter.toLocaleUpperCase("es"));
+}
+
+function scoutKey(name, club) {
+  return `${normalizeSearchText(name)}|${normalizeSearchText(club)}`;
+}
+
+async function loadRivalLineup(item) {
+  if (rivalLineupCache[item.id]) return;
+  rivalLineupCache[item.id] = { status: "loading", players: [] };
+  try {
+    const response = await fetch(item.actaFileUrl);
+    if (!response.ok) throw new Error("Acta no disponible");
+    const parsed = await parseActaFichePdf(new File([await response.blob()], "acta.pdf", { type: "application/pdf" }));
+    const ownSide = /ferreries/i.test(parsed.home || "") ? "home" : "away";
+    const side = ownSide === "home" ? "away" : "home";
+    const lineup = parsed.lineups?.[side] || {};
+    const goals = (parsed.goals || []).filter((goal) => goal.team === side);
+    const players = [
+      ...(lineup.starters || []).map((p) => ({ ...p, role: "Titular" })),
+      ...(lineup.bench || []).map((p) => ({ ...p, role: "Suplente" }))
+    ].filter((p) => p.name).map((p) => ({
+      num: p.num ?? "",
+      name: prettyPersonName(p.name),
+      role: p.role,
+      goals: goals.filter((goal) => goal.player === p.name).length
+    }));
+    rivalLineupCache[item.id] = { status: "ok", players };
+  } catch (error) {
+    console.warn("No se pudo leer la alineación rival", error);
+    rivalLineupCache[item.id] = { status: "error", players: [] };
+  }
+  if (state.activeView === "detail" && state.selectedMatchId === item.id && state.activeDetailTab === "rival") render();
+}
+
+function starsHtml(rating, max = 5) {
+  const value = Math.round(Number(rating) || 0);
+  if (!value) return `<span class="meta">Sin valorar</span>`;
+  return `<span class="scout-stars" aria-label="${value} de ${max}">${"★".repeat(value)}<span class="scout-stars-off">${"★".repeat(max - value)}</span></span>`;
+}
+
+function scoutFormHtml() {
+  const d = scoutDraft;
+  const chips = (field, options) => options.map((option) =>
+    `<button type="button" class="scout-chip ${d[field] === option ? "active" : ""}" data-scout-field="${field}" data-scout-value="${escapeAttr(option)}">${escapeHtml(option)}</button>`).join("");
+  return `
+    <section class="panel scout-form">
+      <h3>${d.dorsal !== "" && d.dorsal != null ? `<span class="mstat-dorsal">${escapeHtml(String(d.dorsal))}</span> ` : ""}${escapeHtml(d.name)}</h3>
+      <p class="meta">${escapeHtml(d.club)} · ${escapeHtml(formatDate(d.date))}</p>
+      <div class="scout-field"><span>Posición</span><div class="scout-chips">${chips("position", SCOUT_POSITIONS)}</div></div>
+      <div class="scout-field"><span>Pie dominante</span><div class="scout-chips">${chips("foot", SCOUT_FEET)}</div></div>
+      <div class="scout-field"><span>Valoración</span><div class="scout-rating">${[1, 2, 3, 4, 5].map((n) =>
+        `<button type="button" class="scout-star ${n <= d.rating ? "on" : ""}" data-scout-rating="${n}" aria-label="${n} de 5">★</button>`).join("")}
+        <span class="meta">${d.rating ? `${d.rating} de 5` : "Toca las estrellas"}</span></div></div>
+      <label class="scout-field"><span>Nota (opcional)</span><textarea id="scout-note" rows="2" maxlength="300" placeholder="Qué te ha gustado: velocidad, visión de juego, juego aéreo…">${escapeHtml(d.note || "")}</textarea></label>
+      <div class="training-actions">
+        <button class="primary-button" type="button" id="scout-save">${d.id ? "Guardar cambios" : "Apuntar"}</button>
+        <button class="secondary-button" type="button" id="scout-cancel">Cancelar</button>
+        ${d.id ? `<button class="secondary-button" type="button" id="scout-delete">Quitar</button>` : ""}
+      </div>
+    </section>`;
+}
+
+function scoutEntryRowHtml(entry, { showTeam = false } = {}) {
+  const team = state.teams.find((t) => t.id === entry.teamId);
+  return `<div class="scout-entry">
+    <div><strong>${entry.dorsal !== "" && entry.dorsal != null ? `#${escapeHtml(String(entry.dorsal))} ` : ""}${escapeHtml(entry.name)}</strong>
+      <span class="meta">${[entry.position, entry.foot].filter(Boolean).map(escapeHtml).join(" · ")}${showTeam && team ? ` · ${escapeHtml(shortTeamName(team.name))}` : ""}</span>
+      ${entry.note ? `<p class="scout-note">${escapeHtml(entry.note)}</p>` : ""}</div>
+    <div class="scout-entry-side">${starsHtml(entry.rating)}<button class="link-button" type="button" data-scout-edit="${escapeAttr(entry.id)}">Editar</button></div>
+  </div>`;
+}
+
+function openScoutDraft(item, name, dorsal) {
+  const existing = scoutingList().find((e) => e.matchId === item.id && normalizeSearchText(e.name) === normalizeSearchText(name));
+  if (existing) { scoutDraft = { ...existing }; return; }
+  // Lo que ya sabemos de él (otros partidos) se propone de entrada
+  const previous = scoutingList().filter((e) => scoutKey(e.name, e.club) === scoutKey(name, rivalNameOf(item)))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+  scoutDraft = {
+    id: "", teamId: item.teamId, matchId: item.id, date: item.date || todayIso(), club: rivalNameOf(item),
+    name, dorsal: dorsal ?? "", position: previous?.position || "", foot: previous?.foot || "", rating: 0, note: ""
+  };
+}
+
+function renderRivalScouting(item, body) {
+  const rival = rivalNameOf(item);
+  const entries = scoutingList().filter((e) => e.matchId === item.id);
+  if (item.actaFileUrl && !rivalLineupCache[item.id]) loadRivalLineup(item);
+  const cache = rivalLineupCache[item.id];
+  const followed = new Set(entries.map((e) => normalizeSearchText(e.name)));
+  let lineupHtml;
+  if (!item.actaFileUrl) lineupHtml = `<p class="meta">Este partido todavía no tiene acta. Puedes apuntar a un jugador a mano.</p>`;
+  else if (!cache || cache.status === "loading") lineupHtml = `<p class="meta">Leyendo la alineación de ${escapeHtml(rival)} en el acta…</p>`;
+  else if (!cache.players.length) lineupHtml = `<p class="meta">No se ha podido leer la alineación del acta. Puedes apuntar a un jugador a mano.</p>`;
+  else lineupHtml = `<div class="scout-lineup">${cache.players.map((p) => {
+    const on = followed.has(normalizeSearchText(p.name));
+    return `<button type="button" class="scout-pick ${on ? "is-on" : ""}" data-scout-pick="${escapeAttr(p.name)}" data-scout-dorsal="${escapeAttr(String(p.num))}">
+      <span class="mstat-dorsal">${escapeHtml(String(p.num))}</span><span class="scout-pick-name">${escapeHtml(p.name)}</span>
+      <span class="meta">${p.role}${p.goals ? ` · ${p.goals} gol${p.goals > 1 ? "es" : ""}` : ""}</span>${on ? `<span class="scout-on">✓ Apuntado</span>` : ""}
+    </button>`;
+  }).join("")}</div>`;
+  body.innerHTML = `
+    <div class="scout-page">
+      <p class="meta">Toca a un jugador de ${escapeHtml(rival)} que te haya llamado la atención para apuntarlo en el seguimiento del club. Solo lo ven tú y los coordinadores; nunca sale en la parte pública. Apunta solo datos deportivos.</p>
+      ${scoutDraft && scoutDraft.matchId === item.id ? scoutFormHtml() : ""}
+      <section class="panel"><h3>Alineación de ${escapeHtml(rival)}</h3>${lineupHtml}
+        <div class="scout-manual">
+          <input id="scout-manual-name" type="text" placeholder="Otro jugador: nombre y apellidos" maxlength="80" />
+          <input id="scout-manual-dorsal" type="text" inputmode="numeric" placeholder="Dorsal" maxlength="3" />
+          <button class="secondary-button" type="button" id="scout-manual-add">Apuntar</button>
+        </div>
+      </section>
+      <section class="panel"><h3>Apuntados en este partido (${entries.length})</h3>
+        ${entries.length ? entries.map((e) => scoutEntryRowHtml(e)).join("") : `<p class="meta">Todavía ninguno.</p>`}
+      </section>
+    </div>`;
+  bindScoutForm(body, () => renderMatchDetail());
+  body.querySelectorAll("[data-scout-pick]").forEach((button) => {
+    button.addEventListener("click", () => {
+      openScoutDraft(item, button.dataset.scoutPick, button.dataset.scoutDorsal);
+      renderMatchDetail();
+      views.detail.querySelector(".scout-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  body.querySelector("#scout-manual-add").addEventListener("click", () => {
+    const name = body.querySelector("#scout-manual-name").value.replace(/\s+/g, " ").trim();
+    if (name.length < 3) return;
+    const dorsal = body.querySelector("#scout-manual-dorsal").value.replace(/\D/g, "");
+    openScoutDraft(item, name, dorsal);
+    renderMatchDetail();
+  });
+}
+
+function bindScoutForm(root, rerender) {
+  root.querySelectorAll("[data-scout-edit]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const entry = scoutingList().find((e) => e.id === button.dataset.scoutEdit);
+      if (!entry) return;
+      scoutDraft = { ...entry };
+      rerender();
+      document.querySelector(".scout-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  if (!scoutDraft) return;
+  const keepNote = () => { const note = root.querySelector("#scout-note"); if (note && scoutDraft) scoutDraft.note = note.value; };
+  root.querySelectorAll("[data-scout-field]").forEach((button) => {
+    button.addEventListener("click", () => {
+      keepNote();
+      const field = button.dataset.scoutField;
+      scoutDraft[field] = scoutDraft[field] === button.dataset.scoutValue ? "" : button.dataset.scoutValue;
+      rerender();
+    });
+  });
+  root.querySelectorAll("[data-scout-rating]").forEach((button) => {
+    button.addEventListener("click", () => {
+      keepNote();
+      const n = Number(button.dataset.scoutRating);
+      scoutDraft.rating = scoutDraft.rating === n ? 0 : n;
+      rerender();
+    });
+  });
+  root.querySelector("#scout-cancel")?.addEventListener("click", () => { scoutDraft = null; rerender(); });
+  root.querySelector("#scout-save")?.addEventListener("click", () => {
+    keepNote();
+    const list = scoutingList();
+    const now = Date.now();
+    const clean = {
+      ...scoutDraft,
+      note: String(scoutDraft.note || "").trim().slice(0, 300),
+      rating: Math.max(0, Math.min(5, Number(scoutDraft.rating) || 0)),
+      updatedAt: now
+    };
+    if (clean.id) {
+      const index = list.findIndex((e) => e.id === clean.id);
+      if (index >= 0) list[index] = clean;
+    } else {
+      list.push({ ...clean, id: crypto.randomUUID(), createdAt: now });
+    }
+    state.scouting = list;
+    scoutDraft = null;
+    saveState();
+    rerender();
+  });
+  root.querySelector("#scout-delete")?.addEventListener("click", () => {
+    if (!scoutDraft?.id || !confirm(`¿Quitar a ${scoutDraft.name} de este partido del seguimiento?`)) return;
+    state.scouting = scoutingList().filter((e) => e.id !== scoutDraft.id);
+    scoutDraft = null;
+    saveState();
+    rerender();
+  });
+}
+
+function scoutingGroups() {
+  const groups = new Map();
+  scoutingList().forEach((entry) => {
+    const key = scoutKey(entry.name, entry.club);
+    if (!groups.has(key)) groups.set(key, { key, name: entry.name, club: entry.club, entries: [] });
+    groups.get(key).entries.push(entry);
+  });
+  return [...groups.values()].map((group) => {
+    const entries = group.entries.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const rated = entries.filter((e) => Number(e.rating) > 0);
+    const latest = (field) => entries.find((e) => e[field])?.[field] || "";
+    return {
+      ...group,
+      entries,
+      position: latest("position"),
+      foot: latest("foot"),
+      dorsal: latest("dorsal"),
+      rating: rated.length ? rated.reduce((sum, e) => sum + Number(e.rating), 0) / rated.length : 0,
+      seen: new Set(entries.map((e) => e.matchId || e.id)).size,
+      lastDate: entries[0]?.date || "",
+      teams: [...new Set(entries.map((e) => e.teamId))]
+    };
+  });
+}
+
+function renderScoutingTab() {
+  if (!authSession?.access_token) {
+    return `<div class="club-statistics-page analysis-page"><div class="empty-state">El seguimiento de rivales solo lo ve el cuerpo técnico. Inicia sesión para verlo.</div></div>`;
+  }
+  const f = scoutFilters;
+  const q = normalizeSearchText(f.q);
+  let groups = scoutingGroups()
+    .filter((g) => !f.team || g.teams.includes(f.team))
+    .filter((g) => !f.position || g.position === f.position)
+    .filter((g) => !q || normalizeSearchText(`${g.name} ${g.club}`).includes(q));
+  groups.sort((a, b) =>
+    f.sort === "seen" ? b.seen - a.seen || b.rating - a.rating
+      : f.sort === "recent" ? String(b.lastDate).localeCompare(String(a.lastDate))
+        : b.rating - a.rating || b.seen - a.seen);
+  const teamOptions = state.teams.filter((t) => scoutingList().some((e) => e.teamId === t.id));
+  const option = (value, label, current) => `<option value="${escapeAttr(value)}" ${value === current ? "selected" : ""}>${escapeHtml(label)}</option>`;
+  return `
+    <div class="club-statistics-page analysis-page scout-page">
+      <p class="meta">${isClubWideViewer()
+        ? "Todos los jugadores rivales que han apuntado los entrenadores del club."
+        : "Los jugadores rivales que has apuntado. Los coordinadores del club también los ven."}
+        Para apuntar a uno, entra en un partido y abre «Seguir rivales». Nunca sale en la parte pública.</p>
+      <div class="scout-filters">
+        <input type="search" id="scout-q" data-scout-filter placeholder="Buscar jugador o club" value="${escapeAttr(f.q)}" />
+        <select id="scout-team" data-scout-filter>${option("", "Todos los equipos", f.team)}${teamOptions.map((t) => option(t.id, shortTeamName(t.name), f.team)).join("")}</select>
+        <select id="scout-position" data-scout-filter>${option("", "Todas las posiciones", f.position)}${SCOUT_POSITIONS.map((p) => option(p, p, f.position)).join("")}</select>
+        <select id="scout-sort" data-scout-filter>${option("rating", "Mejor valorados", f.sort)}${option("seen", "Más vistos", f.sort)}${option("recent", "Más recientes", f.sort)}</select>
+      </div>
+      ${groups.length ? `<div class="scout-list">${groups.map((g) => `
+        <details class="panel scout-card">
+          <summary>
+            <div class="scout-card-main"><strong>${escapeHtml(g.name)}</strong>
+              <span class="meta">${escapeHtml(g.club)}${g.teams.length ? ` · visto por ${g.teams.map((id) => escapeHtml(shortTeamName(state.teams.find((t) => t.id === id)?.name || id))).join(", ")}` : ""}</span>
+              <span class="meta">${[g.position, g.foot].filter(Boolean).map(escapeHtml).join(" · ") || "Posición y pie sin indicar"}</span></div>
+            <div class="scout-card-side">${starsHtml(g.rating)}${g.rating ? `<span class="meta">${g.rating.toFixed(1).replace(".", ",")}</span>` : ""}
+              <span class="meta">${g.seen} ${g.seen === 1 ? "partido" : "partidos"} · ${escapeHtml(formatDate(g.lastDate))}</span></div>
+          </summary>
+          ${g.entries.map((e) => `<div class="scout-obs">
+            <span class="meta">${escapeHtml(formatDate(e.date))} · ${escapeHtml(shortTeamName(state.teams.find((t) => t.id === e.teamId)?.name || ""))}${e.dorsal !== "" && e.dorsal != null ? ` · dorsal ${escapeHtml(String(e.dorsal))}` : ""}</span>
+            ${starsHtml(e.rating)}
+            ${e.note ? `<p class="scout-note">${escapeHtml(e.note)}</p>` : ""}
+            ${e.matchId ? `<button class="link-button" type="button" data-scout-open-match="${escapeAttr(e.matchId)}" data-scout-team="${escapeAttr(e.teamId)}">Ver partido</button>` : ""}
+          </div>`).join("")}
+        </details>`).join("")}</div>`
+        : `<div class="empty-state">${scoutingList().length ? "Ningún jugador cumple estos filtros." : "Todavía no hay jugadores apuntados."}</div>`}
+    </div>`;
+}
+
+function bindScoutingTab() {
+  const root = views.statistics;
+  const rerender = () => { renderStatistics(); applyAccessMode(); };
+  root.querySelector("#scout-q")?.addEventListener("change", (e) => { scoutFilters.q = e.target.value; rerender(); });
+  root.querySelector("#scout-team")?.addEventListener("change", (e) => { scoutFilters.team = e.target.value; rerender(); });
+  root.querySelector("#scout-position")?.addEventListener("change", (e) => { scoutFilters.position = e.target.value; rerender(); });
+  root.querySelector("#scout-sort")?.addEventListener("change", (e) => { scoutFilters.sort = e.target.value; rerender(); });
+  root.querySelectorAll("[data-scout-open-match]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (state.teams.some((t) => t.id === button.dataset.scoutTeam)) state.activeTeamId = button.dataset.scoutTeam;
+      state.selectedMatchId = button.dataset.scoutOpenMatch;
+      state.activeDetailTab = "rival";
+      setView("detail");
+    });
+  });
+}
+
 function renderStandings() {
   views.standings.innerHTML = standingsHtml();
 }
@@ -5370,10 +5688,12 @@ function renderStatistics() {
     const body = statisticsTab === "compare" ? renderCompareTab()
       : statisticsTab === "participation" ? renderParticipationTab()
       : statisticsTab === "trainings" ? renderTrainingsTab()
+      : statisticsTab === "scouting" ? renderScoutingTab()
       : renderSummaryTab();
     views.statistics.innerHTML = statisticsTabsHtml() + body;
     bindStatisticsTabs();
     if (statisticsTab === "trainings") bindTrainingsTab();
+    if (statisticsTab === "scouting") bindScoutingTab();
     views.statistics.querySelectorAll("[data-open-match]").forEach((button) => {
       button.addEventListener("click", () => {
         state.selectedMatchId = button.dataset.openMatch;

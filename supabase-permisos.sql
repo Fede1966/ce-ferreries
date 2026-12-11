@@ -1,4 +1,4 @@
--- Permisos de la temporada 2026-2027 (aplicado el 26/11/2026).
+-- Permisos de la temporada 2026-2027 (aplicado el 26/11/2026; seguimiento de rivales, 11/12/2026).
 --
 -- Toda la temporada vive en una fila de public.lineups (match_id = '__app_state_2026_2027__').
 -- Nadie la lee ni la escribe directamente: se hace con estas funciones, que entregan a cada
@@ -75,6 +75,11 @@ language sql stable set search_path = public as $$
     'trainings', coalesce((
       select jsonb_agg(x order by o)
       from jsonb_array_elements(coalesce(s -> 'trainings', '[]'::jsonb)) with ordinality as t(x, o)
+      where x ->> 'teamId' = p_equipo), '[]'::jsonb),
+    -- Seguimiento de jugadores rivales: solo los apuntes del propio equipo (visitantes, ninguno)
+    'scouting', coalesce((
+      select jsonb_agg(x order by o)
+      from jsonb_array_elements(coalesce(s -> 'scouting', '[]'::jsonb)) with ordinality as t(x, o)
       where x ->> 'teamId' = p_equipo), '[]'::jsonb)
   )
 $$;
@@ -161,6 +166,9 @@ begin
       'trainings',
         coalesce((select jsonb_agg(x) from jsonb_array_elements(coalesce(s -> 'trainings', '[]'::jsonb)) x where coalesce(x ->> 'teamId', '') <> eq), '[]'::jsonb)
         || coalesce((select jsonb_agg(x) from jsonb_array_elements(coalesce(n -> 'trainings', '[]'::jsonb)) x where x ->> 'teamId' = eq), '[]'::jsonb),
+      'scouting',
+        coalesce((select jsonb_agg(x) from jsonb_array_elements(coalesce(s -> 'scouting', '[]'::jsonb)) x where coalesce(x ->> 'teamId', '') <> eq), '[]'::jsonb)
+        || coalesce((select jsonb_agg(x) from jsonb_array_elements(coalesce(n -> 'scouting', '[]'::jsonb)) x where x ->> 'teamId' = eq), '[]'::jsonb),
       'teams', coalesce((
         select jsonb_agg(case when t ->> 'id' = eq
                               then coalesce((select t2 from jsonb_array_elements(n -> 'teams') t2 where t2 ->> 'id' = eq limit 1), t)

@@ -5736,3 +5736,45 @@ html {
 .analysis-web-list li div { display: flex; flex-direction: column; min-width: 0; }
 .analysis-web-list li .meta { margin: 2px 0 0; }
 .analysis-web-list a { text-decoration: none; white-space: nowrap; }
+
+/* Seguimiento de jugadores rivales (interno) */
+.scout-page { display: grid; gap: 14px; }
+.scout-lineup { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 10px; }
+.scout-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; text-align: left; padding: 10px 12px; border: 1px solid #dfe3ea; border-radius: 10px; background: #fff; cursor: pointer; font: inherit; }
+.scout-pick:hover { border-color: #12213f; }
+.scout-pick.is-on { border-color: #a3162b; background: #fdf3f4; }
+.scout-pick-name { font-weight: 600; flex: 1; min-width: 120px; }
+.scout-on { color: #a3162b; font-size: 12px; font-weight: 600; }
+.scout-manual { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.scout-manual input:first-child { flex: 1; min-width: 180px; }
+.scout-manual input:nth-child(2) { width: 80px; }
+.scout-form { border: 2px solid #12213f; }
+.scout-field { display: grid; gap: 6px; margin-top: 12px; }
+.scout-field > span { font-size: 13px; font-weight: 600; }
+.scout-field textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.scout-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.scout-chip { padding: 7px 12px; border-radius: 999px; border: 1px solid #cfd5df; background: #fff; cursor: pointer; font: inherit; font-size: 14px; }
+.scout-chip.active { background: #12213f; border-color: #12213f; color: #fff; }
+.scout-rating { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.scout-star { font-size: 28px; line-height: 1; background: none; border: 0; color: #cfd5df; cursor: pointer; padding: 2px 3px; }
+.scout-star.on { color: #e0a100; }
+.scout-stars { color: #e0a100; letter-spacing: 1px; white-space: nowrap; }
+.scout-stars-off { color: #d6dae2; }
+.scout-entry { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid #eef0f4; }
+.scout-entry:first-of-type { border-top: 0; }
+.scout-entry .meta { display: block; }
+.scout-entry-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.scout-note { margin: 4px 0 0; font-size: 14px; }
+.scout-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.scout-filters input { flex: 1; min-width: 180px; }
+.scout-list { display: grid; gap: 8px; }
+.scout-card summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; }
+.scout-card summary::-webkit-details-marker { display: none; }
+.scout-card-main, .scout-card-side { display: grid; gap: 2px; }
+.scout-card-side { justify-items: end; text-align: right; }
+.scout-obs { display: grid; gap: 4px; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid #eef0f4; }
+.scout-obs .link-button { justify-self: start; }
+@media (max-width: 560px) {
+  .scout-card summary, .scout-entry { flex-direction: column; }
+  .scout-card-side, .scout-entry-side { justify-items: start; align-items: flex-start; text-align: left; }
+}
