@@ -669,7 +669,7 @@
   const locFromLink = new URLSearchParams(location.search).get("loc");
   // La jornada de la semana y los resultados se preparan solos (supabase-quiniela-automatica.sql);
   // al abrir la página se pone al día por si la tarea de cada hora aún no ha pasado.
-  Promise.race([rpc("quiniela_automatica").catch(() => null), new Promise((r) => setTimeout(r, 2500))])
+  Promise.race([rpc("quiniela_al_dia").catch(() => null), new Promise((r) => setTimeout(r, 2500))])
     .then(() => loadPublic()).then(() => {
     if (locFromLink && /^FER-[A-Z0-9]{4,6}$/i.test(locFromLink)) {
       $("q-loc").value = locFromLink.toUpperCase();

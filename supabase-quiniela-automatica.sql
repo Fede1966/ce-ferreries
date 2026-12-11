@@ -178,11 +178,37 @@ end
 $$;
 
 revoke all on function public.quiniela_bonito(text), public.quiniela_candidatos(jsonb, date, date), public.quiniela_automatica() from public, anon, authenticated;
-grant execute on function public.quiniela_automatica() to anon, authenticated;
+-- (quiniela_automatica solo la llaman la tarea de cada hora y quiniela_al_dia)
 
 -- Cada hora, en el minuto 7
 create extension if not exists pg_cron with schema pg_catalog;
 select cron.unschedule(jobid) from cron.job where jobname = 'quiniela-automatica';
 select cron.schedule('quiniela-automatica', '7 * * * *', 'select public.quiniela_automatica()');
 
+notify pgrst, 'reload schema';
+
+-- Para la página de la quiniela: como mucho una puesta al día cada 5 minutos y sin esperas si ya hay
+-- otra en marcha (así aguanta aunque muchos la abran a la vez). La tarea de cada hora llama directamente
+-- a quiniela_automatica().
+create table if not exists public.quiniela_control (id int primary key default 1 check (id = 1), ultima timestamptz not null default 'epoch');
+alter table public.quiniela_control enable row level security;
+revoke all on public.quiniela_control from anon, authenticated;
+insert into public.quiniela_control (id) values (1) on conflict do nothing;
+
+create or replace function public.quiniela_al_dia() returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+begin
+  if (select ultima from public.quiniela_control where id = 1) > now() - interval '5 minutes' then
+    return jsonb_build_object('ok', true, 'reciente', true);
+  end if;
+  if not pg_try_advisory_xact_lock(hashtext('quiniela_al_dia')) then
+    return jsonb_build_object('ok', true, 'ocupado', true);
+  end if;
+  update public.quiniela_control set ultima = now() where id = 1;
+  return public.quiniela_automatica();
+end
+$$;
+revoke all on function public.quiniela_al_dia() from public;
+grant execute on function public.quiniela_al_dia() to anon, authenticated;
+revoke execute on function public.quiniela_automatica() from anon, authenticated;
 notify pgrst, 'reload schema';
