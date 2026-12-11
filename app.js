@@ -570,7 +570,27 @@ actaFileInput.addEventListener("change", async () => {
   else if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) await analyzeActaPdf(file);
 });
 
+// Los lectores de actas (PDF y foto) solo los usa quien sube actas: se cargan cuando hacen falta,
+// no en la portada de cada visitante.
+const loadedScripts = {};
+function loadScriptOnce(src) {
+  if (!loadedScripts[src]) {
+    loadedScripts[src] = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => { delete loadedScripts[src]; reject(new Error(`No se pudo cargar ${src}`)); };
+      document.head.appendChild(script);
+    });
+  }
+  return loadedScripts[src];
+}
+const PDFJS_SRC = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js";
+const ACTA_FICHE_SRC = "acta-fiche.js?v=20261021-2";
+const TESSERACT_SRC = "https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js";
+
 async function parseActaFichePdf(file) {
+  try { await Promise.all([loadScriptOnce(PDFJS_SRC), loadScriptOnce(ACTA_FICHE_SRC)]); } catch { /* se avisa abajo */ }
   if (!window.pdfjsLib || !window.ActaFiche) throw new Error("No se ha podido cargar el lector de PDF.");
   pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
@@ -1021,6 +1041,7 @@ function pdfTextLines(items) {
 
 async function analyzeActaImage(file) {
   const status = document.querySelector("#acta-import-status");
+  try { await loadScriptOnce(TESSERACT_SRC); } catch { /* se avisa abajo */ }
   if (!window.Tesseract) {
     status.textContent = "No se ha podido cargar el lector automático. Puedes completar la tabla manualmente.";
     return;
@@ -1389,13 +1410,19 @@ teamForm.addEventListener("submit", async (event) => {
     const uploaded = await saveTeamPhoto(photoFile, targetId);
     if (uploaded) {
       if (teamItem.photoPath) await removeStoragePath(teamItem.photoPath);
+      if (teamItem.thumbPath) await removeStoragePath(teamItem.thumbPath);
       teamItem.photoUrl = uploaded.url;
       teamItem.photoPath = uploaded.path;
+      if (uploaded.thumbUrl) { teamItem.thumbUrl = uploaded.thumbUrl; teamItem.thumbPath = uploaded.thumbPath; }
+      else { delete teamItem.thumbUrl; delete teamItem.thumbPath; }
     }
   } else if (teamItem && removePhoto && teamItem.photoUrl) {
     if (teamItem.photoPath) await removeStoragePath(teamItem.photoPath);
+    if (teamItem.thumbPath) await removeStoragePath(teamItem.thumbPath);
     delete teamItem.photoUrl;
     delete teamItem.photoPath;
+    delete teamItem.thumbUrl;
+    delete teamItem.thumbPath;
   }
   saveState();
   teamDialog.close();
@@ -1844,10 +1871,16 @@ const VIEW_STATE_KEYS = ["activeView", "activeTeamId", "selectedMatchId", "selec
 function saveState() {
   state.lastModifiedAt = Date.now();
   const storageKey = SEASON_STORAGE_KEYS[activeSeason];
-  try {
-    localStorage.setItem(SEASON_BACKUP_KEYS[activeSeason], JSON.stringify(recoverySnapshot()));
-  } catch (error) {
-    console.warn("No se pudo actualizar la copia de recuperación", error);
+  // En la temporada nueva la copia de seguridad es la base de datos: no se guarda una segunda copia
+  // en el navegador, que acabaría llenando su almacenamiento (unos 5 MB) a mitad de temporada.
+  if (activeSeason === LEGACY_SEASON) {
+    try {
+      localStorage.setItem(SEASON_BACKUP_KEYS[activeSeason], JSON.stringify(recoverySnapshot()));
+    } catch (error) {
+      console.warn("No se pudo actualizar la copia de recuperación", error);
+    }
+  } else {
+    try { localStorage.removeItem(SEASON_BACKUP_KEYS[NEW_SEASON]); } catch { /* sin almacenamiento */ }
   }
   const serializedState = JSON.stringify(state);
   try {
@@ -2070,9 +2103,7 @@ async function pullNewSeasonRemoteState() {
     // Sin sesión siempre se usa la versión pública de la base de datos: así también se borra de este
     // navegador cualquier copia completa que se hubiera guardado antes de limitar los permisos.
     const isVisitor = !authSession?.access_token;
-    if (isVisitor) {
-      try { localStorage.removeItem(SEASON_BACKUP_KEYS[NEW_SEASON]); } catch { /* sin almacenamiento */ }
-    }
+    try { localStorage.removeItem(SEASON_BACKUP_KEYS[NEW_SEASON]); } catch { /* sin almacenamiento */ }
     if (isVisitor || remoteModifiedAt > localModifiedAt) {
       // La pantalla que estaba viendo esta persona (o la que pide el enlace) manda sobre la que
       // quedó guardada en la base de datos desde otro dispositivo.
@@ -2098,6 +2129,7 @@ async function pullNewSeasonRemoteState() {
   } finally {
     isPullingRemote = false;
   }
+  ensureTeamThumbnails();
 }
 
 function setSyncStatus(status, msg) {
@@ -2261,6 +2293,44 @@ async function resizeImageFile(file, maxSide = 1600, quality = 0.85) {
   }
 }
 
+// Miniatura de la foto de equipo para la portada (unos 40-60 KB en lugar de 300 KB).
+async function uploadTeamThumb(source, teamId, stamp = Date.now()) {
+  try {
+    const blob = await resizeImageFile(source, 720, 0.72);
+    const path = `teams/${teamId}/${stamp}-mini.jpg`;
+    await supabaseStorageRequest(`object/${PLAYER_PHOTOS_BUCKET}/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "image/jpeg" },
+      body: blob
+    });
+    return { path, url: `${SUPABASE_URL}/storage/v1/object/public/${PLAYER_PHOTOS_BUCKET}/${encodeStoragePath(path)}` };
+  } catch (error) {
+    console.warn("No se pudo crear la miniatura del equipo", error);
+    return null;
+  }
+}
+
+// Las fotos subidas antes de que existieran las miniaturas: el administrador las genera una vez, solo.
+let teamThumbsChecked = false;
+async function ensureTeamThumbnails() {
+  if (teamThumbsChecked || activeSeason !== NEW_SEASON) return;
+  if ((authSession?.user?.email || "").toLocaleLowerCase("es") !== ADMIN_EMAIL) return;
+  teamThumbsChecked = true;
+  let changed = false;
+  for (const team of state.teams || []) {
+    if (!team.photoUrl || team.thumbUrl) continue;
+    try {
+      const response = await fetch(team.photoUrl);
+      if (!response.ok) continue;
+      const thumb = await uploadTeamThumb(await response.blob(), team.id);
+      if (thumb) { team.thumbUrl = thumb.url; team.thumbPath = thumb.path; changed = true; }
+    } catch (error) {
+      console.warn("No se pudo preparar la miniatura de", team.id, error);
+    }
+  }
+  if (changed) saveState();
+}
+
 async function saveTeamPhoto(file, teamId) {
   if (!hasSupabaseConfig()) {
     alert("No se puede subir la foto sin conexión con la base de datos.");
@@ -2268,15 +2338,19 @@ async function saveTeamPhoto(file, teamId) {
   }
   try {
     const blob = await resizeImageFile(file);
-    const path = `teams/${teamId}/${Date.now()}.jpg`;
+    const stamp = Date.now();
+    const path = `teams/${teamId}/${stamp}.jpg`;
     await supabaseStorageRequest(`object/${PLAYER_PHOTOS_BUCKET}/${path}`, {
       method: "POST",
       headers: { "Content-Type": "image/jpeg" },
       body: blob
     });
+    const thumb = await uploadTeamThumb(blob, teamId, stamp);
     return {
       path,
-      url: `${SUPABASE_URL}/storage/v1/object/public/${PLAYER_PHOTOS_BUCKET}/${encodeStoragePath(path)}`
+      url: `${SUPABASE_URL}/storage/v1/object/public/${PLAYER_PHOTOS_BUCKET}/${encodeStoragePath(path)}`,
+      thumbPath: thumb?.path || "",
+      thumbUrl: thumb?.url || ""
     };
   } catch (error) {
     console.error(error);
@@ -4095,7 +4169,8 @@ function renderClubSections(teams, fixtures, results, publicData) {
     const last = played.filter((r) => r.teamId === team.id).sort((a, b) => b.date.localeCompare(a.date))[0];
     const next = nextFixtureFor(fixtures, team, today);
     const name = shortTeamName(team.name);
-    const photo = team.photoUrl ? `style="background-image:url('${escapeAttr(team.photoUrl)}')"` : "";
+    const photoSrc = team.thumbUrl || team.photoUrl;
+    const photo = photoSrc ? `style="background-image:url('${escapeAttr(photoSrc)}')"` : "";
     return `
       <a class="team-card" href="?temporada=${NEW_SEASON}&vista=squad&equipo=${encodeURIComponent(team.id)}">
         <div class="team-card-photo ${photo ? "" : "no-photo"}" ${photo}>
@@ -4858,7 +4933,8 @@ function saveFfibStandings(teamId, data) {
   team.standings = rows;
   team.standingsUpdatedAt = new Date().toISOString();
   team.standingsSource = "FFIB";
-  if (data.label !== undefined) team.standingsLabel = String(data.label || "");
+  // Una etiqueta vacía no borra la que ya tenga el equipo (p. ej. "Fase de clasificación" puesta a mano)
+  if (data.label) team.standingsLabel = String(data.label);
   saveState();
   if (state.activeView === "matches") render();
   return { teamId, filas: rows.length, ferreries: rows.filter((row) => /ferreries/i.test(row.name)).map((row) => `${rows.indexOf(row) + 1}º ${row.points} pts`) };
