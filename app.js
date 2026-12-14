@@ -4498,7 +4498,8 @@ function renderMatches() {
     <div class="match-grid">
       ${matches
         .slice()
-        .sort((a, b) => a.round - b.round)
+        // Por fecha: con dos fases (o liga y copa) las jornadas se repiten y por número se mezclarían
+        .sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")) || a.round - b.round)
         .map(renderMatchCard)
         .join("")}
     </div>
