@@ -5650,6 +5650,15 @@ function renderScoutingTab() {
         ? "Todos los jugadores rivales que han apuntado los entrenadores del club."
         : "Los jugadores rivales que has apuntado. Los coordinadores del club también los ven."}
         Para apuntar a uno, entra en un partido y abre «Seguir rivales». Nunca sale en la parte pública.</p>
+      ${(() => {
+        const recent = activeMatches().filter((m) => m.status === "Jugado")
+          .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6);
+        if (!canEdit() || !recent.length) return "";
+        return `<section class="panel scout-shortcut"><h3>Apuntar jugadores rivales · ${escapeHtml(shortTeamName(currentTeam().name))}</h3>
+          <p class="meta">Elige el partido y toca al jugador en la alineación del rival. Para otro equipo, cámbialo arriba a la izquierda.</p>
+          <div class="scout-match-list">${recent.map((m) => `<button type="button" class="secondary-button" data-scout-open-match="${escapeAttr(m.id)}" data-scout-team="${escapeAttr(m.teamId)}">${escapeHtml(formatDate(m.date))} · ${escapeHtml(rivalNameOf(m))}${m.score ? ` · ${escapeHtml(m.score)}` : ""}</button>`).join("")}</div>
+        </section>`;
+      })()}
       <div class="scout-filters">
         <input type="search" id="scout-q" data-scout-filter placeholder="Buscar jugador o club" value="${escapeAttr(f.q)}" />
         <select id="scout-team" data-scout-filter>${option("", "Todos los equipos", f.team)}${teamOptions.map((t) => option(t.id, shortTeamName(t.name), f.team)).join("")}</select>

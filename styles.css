@@ -5778,3 +5778,5 @@ html {
   .scout-card summary, .scout-entry { flex-direction: column; }
   .scout-card-side, .scout-entry-side { justify-items: start; align-items: flex-start; text-align: left; }
 }
+
+.scout-match-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
