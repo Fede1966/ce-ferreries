@@ -4562,9 +4562,22 @@ function renderTeamMatchVideo(item) {
   `;
 }
 
+// Si el partido pertenece a una fase ya terminada del calendario («Fase de clasificación»), se
+// llama así y no «Liga»: cuando empieza la liga, las jornadas vuelven a empezar en 1.
+function matchPhaseName(item) {
+  const kind = item.competition === "cup" ? "cup" : "league";
+  const competitions = state.fixtures?.[item.teamId]?.competitions || [];
+  if (!competitions.length || !item.date) return "";
+  const found = competitions.find((competition) => (competition.kind || "league") === kind &&
+    (competition.jornadas || []).some((j) => Number(j.round) === Number(item.round) &&
+      sameJornadaDate(j.exact?.date || j.date, item.date) &&
+      Math.abs(new Date(`${j.exact?.date || j.date}T12:00:00`) - new Date(`${item.date}T12:00:00`)) <= 10 * 864e5));
+  return /fase (de )?clasificaci/i.test(found?.name || "") ? "Fase de clasificación" : "";
+}
+
 function matchStageLabel(item) {
   if (item.competition === "friendly") return "Amistoso";
-  const competition = item.competition === "cup" ? "Copa" : "Liga";
+  const competition = matchPhaseName(item) || (item.competition === "cup" ? "Copa" : "Liga");
   return `${competition} · Jornada ${item.round || "-"}`;
 }
 
