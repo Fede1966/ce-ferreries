@@ -5079,23 +5079,47 @@ function matchCompetitionGroup(item) {
 }
 
 let summaryCompetition = { teamId: "", group: "" };
+const ALL_COMPETITIONS = "Toda la temporada";
 
-function renderSummaryTab() {
-  const allMatches = sortedPlayedMatches();
-  const groups = [...new Set(allMatches.map(matchCompetitionGroup))];
-  // Por defecto, la competición del último partido jugado (la que está en marcha)
-  const defaultGroup = allMatches.length ? matchCompetitionGroup(allMatches[allMatches.length - 1]) : "";
-  if (summaryCompetition.teamId !== state.activeTeamId || (summaryCompetition.group && summaryCompetition.group !== "Toda la temporada" && !groups.includes(summaryCompetition.group))) {
+function allParsedMatches() {
+  return activeMatches().flatMap((item) => {
+    const score = parseScore(item.score);
+    return score ? [{ ...item, homeGoals: score.home, awayGoals: score.away }] : [];
+  });
+}
+
+// Competiciones del equipo con partidos jugados y la elegida para las estadísticas
+// (por defecto, la del último partido jugado: la que está en marcha).
+function statsCompetitionInfo() {
+  const played = allParsedMatches().sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")) || (a.round - b.round));
+  const groups = [...new Set(played.map(matchCompetitionGroup))];
+  const defaultGroup = played.length ? matchCompetitionGroup(played[played.length - 1]) : "";
+  if (summaryCompetition.teamId !== state.activeTeamId || (summaryCompetition.group !== ALL_COMPETITIONS && !groups.includes(summaryCompetition.group))) {
     summaryCompetition = { teamId: state.activeTeamId, group: defaultGroup };
   }
-  const selectedGroup = groups.length > 1 ? summaryCompetition.group || defaultGroup : "";
-  const matches = selectedGroup && selectedGroup !== "Toda la temporada"
-    ? allMatches.filter((m) => matchCompetitionGroup(m) === selectedGroup)
-    : allMatches;
-  const competitionChips = groups.length > 1
-    ? `<div class="detail-tabs summary-competitions">${[...groups, "Toda la temporada"].map((g) =>
-        `<button class="detail-tab ${g === selectedGroup ? "active" : ""}" type="button" data-summary-competition="${escapeAttr(g)}">${escapeHtml(g)}</button>`).join("")}</div>`
-    : "";
+  return { groups, selected: groups.length > 1 ? summaryCompetition.group : "" };
+}
+
+// Solo en las pantallas de estadísticas del equipo; la ficha del jugador sigue con toda la temporada
+function statsActiveMatches() {
+  const all = activeMatches();
+  if (state.activeView !== "statistics") return all;
+  const { selected } = statsCompetitionInfo();
+  if (!selected || selected === ALL_COMPETITIONS) return all;
+  return all.filter((item) => matchCompetitionGroup(item) === selected);
+}
+
+function statsCompetitionChips() {
+  const { groups, selected } = statsCompetitionInfo();
+  if (groups.length < 2) return "";
+  return `<div class="detail-tabs summary-competitions">${[...groups, ALL_COMPETITIONS].map((g) =>
+    `<button class="detail-tab ${g === selected ? "active" : ""}" type="button" data-summary-competition="${escapeAttr(g)}">${escapeHtml(g)}</button>`).join("")}</div>`;
+}
+
+function renderSummaryTab() {
+  const allMatches = allParsedMatches().sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")) || (a.round - b.round));
+  const { selected: selectedGroup } = statsCompetitionInfo();
+  const matches = sortedPlayedMatches();
   const stats = calculateTeamStats(matches);
   const rows = buildPlayerStatistics();
   let acc = 0;
@@ -5155,14 +5179,13 @@ function renderSummaryTab() {
   const cardIcons = (r) => `${r.yellowCards ? `<span class="card-chip yellow" title="Amarillas">${r.yellowCards}</span>` : ""}${r.redCards ? `<span class="card-chip red" title="Rojas">${r.redCards}</span>` : ""}`;
   return `
     <div class="club-statistics-page analysis-page">
-      ${competitionChips}
       <div class="analysis-metrics">
         ${(() => {
           const table = currentTeam()?.standings || [];
           const position = table.findIndex((row) => isOwnStandingsRow(row.name, currentTeam())) + 1;
           const label = currentTeam().standingsLabel || "Liga";
           // La clasificación es de una competición: no se enseña junto a los números de otra
-          if (selectedGroup && selectedGroup !== "Toda la temporada" && selectedGroup !== label) return "";
+          if (selectedGroup && selectedGroup !== ALL_COMPETITIONS && selectedGroup !== label) return "";
           return position ? renderMetric("Clasificación", `${position}º <small>de ${table.length}${currentTeam().standingsLabel ? ` · ${escapeHtml(currentTeam().standingsLabel)}` : ""}</small>`) : "";
         })()}
         ${renderMetric("Puntos", stats.points)}
@@ -5172,7 +5195,7 @@ function renderSummaryTab() {
       <div class="analysis-grid">
         <section class="panel"><h3>Último partido</h3>${lastHtml}</section>
         <section class="panel"><h3>Próximo partido</h3>${nextHtml}</section>
-        <section class="panel wide"><h3>Evolución de puntos${selectedGroup && selectedGroup !== "Toda la temporada" ? ` · ${escapeHtml(selectedGroup)}` : ""}</h3>${chart}${form ? `<p class="meta">Últimos partidos: ${form}</p>` : ""}</section>
+        <section class="panel wide"><h3>Evolución de puntos${selectedGroup && selectedGroup !== ALL_COMPETITIONS ? ` · ${escapeHtml(selectedGroup)}` : ""}</h3>${chart}${form ? `<p class="meta">Últimos partidos: ${form}</p>` : ""}</section>
       </div>
       ${renderAnalysisWebPanels()}
       <div class="analysis-grid analysis-grid-3">
@@ -5740,17 +5763,12 @@ function renderStatistics() {
       : statisticsTab === "trainings" ? renderTrainingsTab()
       : statisticsTab === "scouting" ? renderScoutingTab()
       : renderSummaryTab();
-    views.statistics.innerHTML = statisticsTabsHtml() + body;
+    const chips = ["trainings", "scouting"].includes(statisticsTab) ? "" : statsCompetitionChips();
+    views.statistics.innerHTML = statisticsTabsHtml() + chips + body;
     bindStatisticsTabs();
     if (statisticsTab === "trainings") bindTrainingsTab();
     if (statisticsTab === "scouting") bindScoutingTab();
-    views.statistics.querySelectorAll("[data-summary-competition]").forEach((button) => {
-      button.addEventListener("click", () => {
-        summaryCompetition = { teamId: state.activeTeamId, group: button.dataset.summaryCompetition };
-        renderStatistics();
-        applyAccessMode();
-      });
-    });
+    bindSummaryCompetitionChips();
     views.statistics.querySelectorAll("[data-open-match]").forEach((button) => {
       button.addEventListener("click", () => {
         state.selectedMatchId = button.dataset.openMatch;
@@ -5771,8 +5789,19 @@ function renderStatistics() {
     return;
   }
   renderPlayersStatistics();
-  views.statistics.insertAdjacentHTML("afterbegin", statisticsTabsHtml());
+  views.statistics.insertAdjacentHTML("afterbegin", statisticsTabsHtml() + statsCompetitionChips());
   bindStatisticsTabs();
+  bindSummaryCompetitionChips();
+}
+
+function bindSummaryCompetitionChips() {
+  views.statistics.querySelectorAll("[data-summary-competition]").forEach((button) => {
+    button.addEventListener("click", () => {
+      summaryCompetition = { teamId: state.activeTeamId, group: button.dataset.summaryCompetition };
+      renderStatistics();
+      applyAccessMode();
+    });
+  });
 }
 
 function renderPlayersStatistics() {
@@ -5793,7 +5822,7 @@ function renderPlayersStatistics() {
     <div class="club-statistics-page">
       <div class="statistics-filters">
         <span class="filter-chip">Temporada 2026</span>
-        <span class="filter-chip">Todos los partidos</span>
+        <span class="filter-chip">${escapeHtml(statsCompetitionInfo().selected || "Todos los partidos")}</span>
       </div>
       <section class="team-summary-strip">
         ${renderTeamSummary("Partidos", "▣", teamStats.played, [
@@ -6719,7 +6748,7 @@ function goalsConcededInMatch(playerItem, matchItem) {
 function goalkeeperTotals(playerItem) {
   const totals = { goalsConceded: 0, cleanSheets: 0, matches: 0, pending: 0 };
   if (playerItem.position !== "Portero") return totals;
-  activeMatches().forEach((matchItem) => {
+  statsActiveMatches().forEach((matchItem) => {
     const info = goalsConcededInMatch(playerItem, matchItem);
     if (!info) return;
     if (info.value == null) { totals.pending += 1; return; }
@@ -6742,7 +6771,7 @@ function playerMinutesPlayed(item) {
 
 function playerReportTotals(item) {
   const keys = ["minutes", "completedPasses", "failedPasses", "losses", "recoveries", "goals", "assists", "shotsOnTarget", "goalPasses", "yellowCards", "redCards"];
-  return activeMatches().reduce(
+  return statsActiveMatches().reduce(
     (totals, matchItem) => {
       const report = playerReport(item, matchItem.id);
       keys.forEach((key) => {
@@ -6976,7 +7005,7 @@ function renderPdfReportStat(label, value) {
 }
 
 function parsedMatches() {
-  return activeMatches().flatMap((item) => {
+  return statsActiveMatches().flatMap((item) => {
     const score = parseScore(item.score);
     return score ? [{ ...item, homeGoals: score.home, awayGoals: score.away }] : [];
   });
@@ -7080,7 +7109,7 @@ function calculateTeamStats(matches) {
 }
 
 function buildPlayerStatistics() {
-  const matches = activeMatches();
+  const matches = statsActiveMatches();
   const matchIds = new Set(matches.map((item) => item.id));
   const totalMatches = matches.length;
   return activePlayers()
