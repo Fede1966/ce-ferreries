@@ -181,6 +181,16 @@ async function getValidAccessToken() {
 }
 
 let statisticsTab = "summary";
+// Competición elegida en las estadísticas del equipo (copa, liga, fase o toda la temporada)
+let summaryCompetition = { teamId: "", group: "" };
+const ALL_COMPETITIONS = "Toda la temporada";
+let teamThumbsChecked = false;
+// Seguimiento de rivales (ver «Seguimiento de jugadores rivales» más abajo)
+const SCOUT_POSITIONS = ["Portero", "Defensa", "Centrocampista", "Delantero"];
+const SCOUT_FEET = ["Diestro", "Zurdo", "Ambidiestro"];
+const rivalLineupCache = {};
+let scoutDraft = null;
+let scoutFilters = { team: "", position: "", sort: "rating", q: "" };
 let compareIds = [];
 let matchesTab = "matches";
 
@@ -2311,7 +2321,6 @@ async function uploadTeamThumb(source, teamId, stamp = Date.now()) {
 }
 
 // Las fotos subidas antes de que existieran las miniaturas: el administrador las genera una vez, solo.
-let teamThumbsChecked = false;
 async function ensureTeamThumbnails() {
   if (teamThumbsChecked || activeSeason !== NEW_SEASON) return;
   if ((authSession?.user?.email || "").toLocaleLowerCase("es") !== ADMIN_EMAIL) return;
@@ -5078,8 +5087,6 @@ function matchCompetitionGroup(item) {
   return matchPhaseName(item) || (item.competition === "cup" ? "Copa" : "Liga");
 }
 
-let summaryCompetition = { teamId: "", group: "" };
-const ALL_COMPETITIONS = "Toda la temporada";
 
 function allParsedMatches() {
   return activeMatches().flatMap((item) => {
@@ -5433,11 +5440,6 @@ function bindTrainingsTab() {
 // Cada apunte es una observación; la lista «Seguimiento» junta las de un mismo jugador.
 // La base de datos solo entrega a cada entrenador sus apuntes, y al coordinador y al administrador
 // todos. Los visitantes no ven nada (ver supabase-permisos.sql).
-const SCOUT_POSITIONS = ["Portero", "Defensa", "Centrocampista", "Delantero"];
-const SCOUT_FEET = ["Diestro", "Zurdo", "Ambidiestro"];
-const rivalLineupCache = {};
-let scoutDraft = null;
-let scoutFilters = { team: "", position: "", sort: "rating", q: "" };
 
 function scoutingList() {
   return Array.isArray(state.scouting) ? state.scouting : [];
