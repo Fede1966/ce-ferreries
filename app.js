@@ -3069,7 +3069,7 @@ function applyAccessMode() {
   });
   document.querySelectorAll(".main-content button").forEach((button) => {
     const navigationOnly = button.matches(
-      "[data-open-player], [data-open-match], [data-player-tab], [data-detail-tab], [data-statistics-tab], [data-matches-tab], [data-copy-calendar], [data-scout-open-match], #back-to-matches"
+      "[data-open-player], [data-open-match], [data-player-tab], [data-detail-tab], [data-statistics-tab], [data-matches-tab], [data-copy-calendar], [data-scout-open-match], [data-summary-competition], #back-to-matches"
     );
     if (!navigationOnly) button.disabled = !editable;
   });
@@ -5068,11 +5068,34 @@ function minutesInMatch(playerItem, matchItem) {
 }
 
 function sortedPlayedMatches() {
-  return parsedMatches().slice().sort((a, b) => (a.round - b.round) || String(a.date).localeCompare(String(b.date)));
+  // Por fecha: con dos competiciones (copa y liga, o dos fases) los números de jornada se repiten
+  return parsedMatches().slice().sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")) || (a.round - b.round));
 }
 
+// Competición a la que pertenece un partido, para no mezclar copa y liga, ni las dos fases
+function matchCompetitionGroup(item) {
+  if (item.competition === "friendly") return "Amistosos";
+  return matchPhaseName(item) || (item.competition === "cup" ? "Copa" : "Liga");
+}
+
+let summaryCompetition = { teamId: "", group: "" };
+
 function renderSummaryTab() {
-  const matches = sortedPlayedMatches();
+  const allMatches = sortedPlayedMatches();
+  const groups = [...new Set(allMatches.map(matchCompetitionGroup))];
+  // Por defecto, la competición del último partido jugado (la que está en marcha)
+  const defaultGroup = allMatches.length ? matchCompetitionGroup(allMatches[allMatches.length - 1]) : "";
+  if (summaryCompetition.teamId !== state.activeTeamId || (summaryCompetition.group && summaryCompetition.group !== "Toda la temporada" && !groups.includes(summaryCompetition.group))) {
+    summaryCompetition = { teamId: state.activeTeamId, group: defaultGroup };
+  }
+  const selectedGroup = groups.length > 1 ? summaryCompetition.group || defaultGroup : "";
+  const matches = selectedGroup && selectedGroup !== "Toda la temporada"
+    ? allMatches.filter((m) => matchCompetitionGroup(m) === selectedGroup)
+    : allMatches;
+  const competitionChips = groups.length > 1
+    ? `<div class="detail-tabs summary-competitions">${[...groups, "Toda la temporada"].map((g) =>
+        `<button class="detail-tab ${g === selectedGroup ? "active" : ""}" type="button" data-summary-competition="${escapeAttr(g)}">${escapeHtml(g)}</button>`).join("")}</div>`
+    : "";
   const stats = calculateTeamStats(matches);
   const rows = buildPlayerStatistics();
   let acc = 0;
@@ -5097,7 +5120,7 @@ function renderSummaryTab() {
     const maximum = list[0]?.[key] || 1;
     return list.map((r) => `<div class="bar-row"><span>${escapeHtml(r.name)}</span><div class="bar"><i style="width:${Math.round((r[key] / maximum) * 100)}%"></i></div><b>${r[key]}${suffix}</b></div>`).join("");
   };
-  const last = matches[matches.length - 1];
+  const last = allMatches[allMatches.length - 1];
   const form = matches.slice(-5).map((m) => { const r = ownResult(m); return `<span class="result ${r.letter === "E" ? "draw" : r.letter === "P" ? "loss" : ""}">${r.letter}</span>`; }).join("");
   const lastHtml = (() => {
     if (!last) return `<div class="empty-state">Todavía no hay partidos jugados.</div>`;
@@ -5107,7 +5130,7 @@ function renderSummaryTab() {
       <div class="summary-match">
         <span class="summary-match-badge ${r.letter === "E" ? "draw" : r.letter === "P" ? "loss" : "win"}">${r.letter === "G" ? "Victoria" : r.letter === "E" ? "Empate" : "Derrota"}</span>
         <p class="summary-match-score"><strong>${escapeHtml(last.home)}</strong> <b>${last.homeGoals} – ${last.awayGoals}</b> <strong>${escapeHtml(last.away)}</strong></p>
-        <p class="meta">${last.competition === "cup" ? "Copa" : "Liga"} · Jornada ${last.round}${last.date ? " · " + formatDate(last.date) : ""} · ${away ? "Fuera" : "En casa"}</p>
+        <p class="meta">${escapeHtml(matchStageLabel(last))}${last.date ? " · " + formatDate(last.date) : ""} · ${away ? "Fuera" : "En casa"}</p>
         <button class="secondary-button" type="button" data-open-match="${escapeAttr(last.id)}">Ver partido</button>
       </div>`;
   })();
@@ -5132,10 +5155,14 @@ function renderSummaryTab() {
   const cardIcons = (r) => `${r.yellowCards ? `<span class="card-chip yellow" title="Amarillas">${r.yellowCards}</span>` : ""}${r.redCards ? `<span class="card-chip red" title="Rojas">${r.redCards}</span>` : ""}`;
   return `
     <div class="club-statistics-page analysis-page">
+      ${competitionChips}
       <div class="analysis-metrics">
         ${(() => {
           const table = currentTeam()?.standings || [];
           const position = table.findIndex((row) => isOwnStandingsRow(row.name, currentTeam())) + 1;
+          const label = currentTeam().standingsLabel || "Liga";
+          // La clasificación es de una competición: no se enseña junto a los números de otra
+          if (selectedGroup && selectedGroup !== "Toda la temporada" && selectedGroup !== label) return "";
           return position ? renderMetric("Clasificación", `${position}º <small>de ${table.length}${currentTeam().standingsLabel ? ` · ${escapeHtml(currentTeam().standingsLabel)}` : ""}</small>`) : "";
         })()}
         ${renderMetric("Puntos", stats.points)}
@@ -5145,7 +5172,7 @@ function renderSummaryTab() {
       <div class="analysis-grid">
         <section class="panel"><h3>Último partido</h3>${lastHtml}</section>
         <section class="panel"><h3>Próximo partido</h3>${nextHtml}</section>
-        <section class="panel wide"><h3>Evolución de puntos</h3>${chart}${form ? `<p class="meta">Últimos partidos: ${form}</p>` : ""}</section>
+        <section class="panel wide"><h3>Evolución de puntos${selectedGroup && selectedGroup !== "Toda la temporada" ? ` · ${escapeHtml(selectedGroup)}` : ""}</h3>${chart}${form ? `<p class="meta">Últimos partidos: ${form}</p>` : ""}</section>
       </div>
       ${renderAnalysisWebPanels()}
       <div class="analysis-grid analysis-grid-3">
@@ -5717,6 +5744,13 @@ function renderStatistics() {
     bindStatisticsTabs();
     if (statisticsTab === "trainings") bindTrainingsTab();
     if (statisticsTab === "scouting") bindScoutingTab();
+    views.statistics.querySelectorAll("[data-summary-competition]").forEach((button) => {
+      button.addEventListener("click", () => {
+        summaryCompetition = { teamId: state.activeTeamId, group: button.dataset.summaryCompetition };
+        renderStatistics();
+        applyAccessMode();
+      });
+    });
     views.statistics.querySelectorAll("[data-open-match]").forEach((button) => {
       button.addEventListener("click", () => {
         state.selectedMatchId = button.dataset.openMatch;
