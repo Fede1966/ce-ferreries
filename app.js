@@ -3372,6 +3372,9 @@ function renderPlayerDetail() {
 
 function renderPlayerStatistics(item, body) {
   const played = sortedPlayedMatches();
+  // Competiciones de la temporada (copa, liga, fases): en la ficha del jugador van sumadas
+  const playerGroups = [...new Set(played.map(matchCompetitionGroup))];
+  const groupInitial = (m) => playerGroups.length > 1 ? (matchCompetitionGroup(m) === "Copa" ? "C" : matchCompetitionGroup(m) === "Liga" ? "L" : matchCompetitionGroup(m) === "Fase de clasificación" ? "F" : "") : "J";
   const appearances = played.filter((matchItem) => playerParticipatedInMatch(item, matchItem));
   const starts = played.filter((matchItem) => playerStartedMatch(item, matchItem)).length;
   const totals = playerReportTotals(item);
@@ -3401,8 +3404,8 @@ function renderPlayerStatistics(item, body) {
     <section class="player-tab-page player-statistics-page">
       <div class="player-statistics-toolbar">
         <div>
-          <h2>Estadísticas del jugador</h2>
-          <p class="meta">Temporada ${activeSeason} · ${escapeHtml(currentTeam().name)}</p>
+          <h2>Estadísticas de la temporada ${escapeHtml(activeSeason.replace(/^(\d{4})-\d{2}(\d{2})$/, "$1-$2"))}</h2>
+          <p class="meta">${escapeHtml(currentTeam().name)} · ${playerGroups.length > 1 ? `Todas las competiciones: ${escapeHtml(playerGroups.join(", "))}` : escapeHtml(playerGroups[0] || "Todos los partidos")}</p>
         </div>
       </div>
       <div class="player-stat-cards player-stat-cards-main">
@@ -3420,8 +3423,8 @@ function renderPlayerStatistics(item, body) {
             const took = playerParticipatedInMatch(item, m);
             const kind = !took ? "absent" : playerStartedMatch(item, m) ? "starter" : "substitute";
             const tip = `J${m.round} · ${!took ? "No participó" : kind === "starter" ? "Titular" : "Suplente"}${took ? ` · ${barLabel(m)}` : ""}`;
-            return `<div class="minutes-bar minutes-bar-${kind}" title="${escapeAttr(tip)}"><span class="minutes-bar-value">${barLabel(m)}</span><div class="minutes-bar-track"><i style="height:${Math.round((mins / maxMinutes) * 100)}%"></i></div><span class="minutes-bar-label">J${m.round}</span></div>`;
-          }).join("")}</div><p class="meta minutes-legend"><span class="legend-dot legend-starter"></span>Titular <span class="legend-dot legend-substitute"></span>Suplente · – no participó${quarter ? " · s/a: sin anotar" : ""}</p>` : `<div class="empty-state">Aún no hay partidos jugados.</div>`}
+            return `<div class="minutes-bar minutes-bar-${kind}" title="${escapeAttr(tip)}"><span class="minutes-bar-value">${barLabel(m)}</span><div class="minutes-bar-track"><i style="height:${Math.round((mins / maxMinutes) * 100)}%"></i></div><span class="minutes-bar-label">${groupInitial(m)}${m.round}</span></div>`;
+          }).join("")}</div><p class="meta minutes-legend"><span class="legend-dot legend-starter"></span>Titular <span class="legend-dot legend-substitute"></span>Suplente · – no participó${quarter ? " · s/a: sin anotar" : ""}${playerGroups.length > 1 ? ` · ${playerGroups.map((g) => `${g === "Copa" ? "C" : g === "Liga" ? "L" : g === "Fase de clasificación" ? "F" : ""}: ${escapeHtml(g)}`).join(" · ")}` : ""}</p>` : `<div class="empty-state">Aún no hay partidos jugados.</div>`}
         </section>
         <section class="panel">
           <h3>Participación en el equipo</h3>
