@@ -3073,10 +3073,12 @@ function applyAccessMode() {
   document.body.classList.toggle("read-only-mode", !editable);
   updateLoginButtons();
   document.querySelectorAll(".main-content input, .main-content textarea, .main-content select").forEach((control) => {
+    if (control.closest("[data-ses]")) return; // Sesiones y ejercicios deciden sus propios permisos (sesiones.js)
     // Elegir jugadores en el comparador es solo consulta: también para visitantes.
     control.disabled = control.matches("[data-compare-slot], [data-scout-filter]") ? false : !editable;
   });
   document.querySelectorAll(".main-content button").forEach((button) => {
+    if (button.closest("[data-ses]")) return;
     const navigationOnly = button.matches(
       "[data-open-player], [data-open-match], [data-player-tab], [data-detail-tab], [data-statistics-tab], [data-matches-tab], [data-copy-calendar], [data-scout-open-match], [data-summary-competition], #back-to-matches"
     );
@@ -3109,7 +3111,7 @@ function normalizedMainView() {
 
 function pageTitleForView(view) {
   if (view === "statistics") {
-    const statisticsTitles = { summary: "Resumen", players: "Estadísticas", compare: "Comparar jugadores", participation: "Participación", trainings: "Entrenamientos", scouting: "Seguimiento de rivales" };
+    const statisticsTitles = { summary: "Resumen", players: "Estadísticas", compare: "Comparar jugadores", participation: "Participación", trainings: "Entrenamientos", sessions: "Sesiones", library: "Ejercicios", scouting: "Seguimiento de rivales" };
     return statisticsTitles[statisticsTab] || "Estadísticas";
   }
   const titles = {
@@ -5767,12 +5769,14 @@ function renderStatistics() {
       : statisticsTab === "participation" ? renderParticipationTab()
       : statisticsTab === "trainings" ? renderTrainingsTab()
       : statisticsTab === "scouting" ? renderScoutingTab()
+      : ["sessions", "library"].includes(statisticsTab) ? (typeof Sesiones === "undefined" ? "" : Sesiones.html(statisticsTab))
       : renderSummaryTab();
-    const chips = ["trainings", "scouting"].includes(statisticsTab) ? "" : statsCompetitionChips();
+    const chips = ["trainings", "scouting", "sessions", "library"].includes(statisticsTab) ? "" : statsCompetitionChips();
     views.statistics.innerHTML = statisticsTabsHtml() + chips + body;
     bindStatisticsTabs();
     if (statisticsTab === "trainings") bindTrainingsTab();
     if (statisticsTab === "scouting") bindScoutingTab();
+    if (typeof Sesiones !== "undefined") Sesiones.enlaza(views.statistics, statisticsTab);
     bindSummaryCompetitionChips();
     views.statistics.querySelectorAll("[data-open-match]").forEach((button) => {
       button.addEventListener("click", () => {
