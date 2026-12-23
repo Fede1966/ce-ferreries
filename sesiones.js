@@ -8,7 +8,9 @@ const Sesiones = (() => {
   const CARGAS = { "Baja (activación)": ["b", "Baja", "espacios cortos"], Fuerza: ["f", "Fuerza", "espacios cortos"], Resistencia: ["r", "Resistencia", "espacios grandes"], Velocidad: ["v", "Velocidad", "espacios cortos"] };
   const EDADES = ["Prebenjamín", "Benjamín", "Alevín", "Infantil", "Cadete", "Juvenil", "Regional"];
   const PARTES = ["Calentamiento", "Fase principal", "Vuelta a la calma"];
+  const MODALIDADES = ["Fútbol 7", "Fútbol 11", "Los dos"];
   const LISTAS = {
+    modalidad: ["Modalidad", MODALIDADES],
     parte: ["Parte de la sesión", ["Calentamiento", "Calentamiento o principal", "Principal", "Vuelta a la calma"]],
     tipo: ["Tipo", ["Rondo", "Posesión", "Juego de posición", "Rueda de pases", "Enfrentamiento", "Espacio reducido", "Partido reducido", "Partido condicionado", "Situación táctica", "Finalización", "Evoluciones", "ABP", "Porteros", "Físico", "Lúdico", "Estiramientos"]],
     carga: ["Carga", Object.keys(CARGAS)],
@@ -322,12 +324,20 @@ const Sesiones = (() => {
   }
 
   // ---------- Biblioteca ----------
+  // Modalidad del ejercicio. Si la ficha no la dice, se deduce de los jugadores y de la edad (fútbol 7 hasta alevín, fútbol 11 desde infantil).
+  function modalidad(f) {
+    if (MODALIDADES.includes(f.modalidad)) return f.modalidad;
+    if (num(f.jug) > 16 || EDADES.indexOf(f.desde) >= 3) return MODALIDADES[1];
+    const ha = EDADES.indexOf(f.hasta); return ha >= 0 && ha < 3 ? MODALIDADES[0] : MODALIDADES[2];
+  }
+  const modEquipo = () => { const i = EDADES.indexOf(edadEquipo()); return i < 0 ? "" : MODALIDADES[i < 3 ? 0 : 1]; };
   const conDibujo = (e) => Number(Boolean(e.con_imagen || e.dibujo));
   function filtra(f) {
     const q = normalizeSearchText(f.q || "").split(/\s+/).filter(Boolean), ed = EDADES.indexOf(f.edad);
     return [...db.ej.values()].filter((e) => {
       const x = e.ficha;
       if (f.parte && !(x.parte === f.parte || (x.parte === "Calentamiento o principal" && ["Calentamiento", "Principal"].includes(f.parte)))) return false;
+      if (f.mod && ![f.mod, "Los dos"].includes(modalidad(x))) return false;
       if (["tipo", "carga"].some((k) => f[k] && x[k] !== f[k])) return false;
       if (f.sector && x.sector !== f.sector && x.sector !== "Todos") return false;
       if (ed >= 0 && ((x.desde && EDADES.indexOf(x.desde) > ed) || (x.hasta && EDADES.indexOf(x.hasta) < ed))) return false;
@@ -343,9 +353,9 @@ const Sesiones = (() => {
   function htmlFiltros(f) {
     const fu = [...new Set([...db.ej.values()].map((e) => e.ficha.fuente).filter(Boolean))].sort();
     const s = (k, n, o) => `<select data-f="${k}" aria-label="${n}">${opcion("", n, f[k])}${o.map((x) => opcion(x, x, f[k])).join("")}</select>`;
-    return `<div class="ses-filtros"><input type="search" data-f="q" aria-label="Buscar" placeholder="Buscar ejercicio" value="${h(f.q)}">${s("parte", "Parte", ["Calentamiento", "Principal", "Vuelta a la calma"])}${s("carga", "Carga", Object.keys(CARGAS))}${s("sector", "Sector", ["Inicio", "Creación", "Finalización"])}${s("tipo", "Tipo", LISTAS.tipo[1])}${s("edad", "Edad", EDADES)}<input type="number" inputmode="numeric" min="1" data-f="jug" aria-label="Máximo de jugadores" placeholder="Máx. jugadores" value="${h(f.jug)}"><select data-f="origen" aria-label="Origen">${opcion("", "Todos los orígenes", f.origen)}${opcion("mios", "Creados por mí", f.origen)}${opcion("club", "Creados en el club", f.origen)}${fu.map((x) => opcion(`f:${x}`, x, f.origen)).join("")}</select></div>`;
+    return `<div class="ses-seg ses-mod" role="group" aria-label="Modalidad">${["", ...MODALIDADES.slice(0, 2)].map((x) => `<button type="button" data-mod="${x}" aria-pressed="${(f.mod || "") === x}">${x || "Todos"}</button>`).join("")}</div><div class="ses-filtros"><input type="search" data-f="q" aria-label="Buscar" placeholder="Buscar ejercicio" value="${h(f.q)}">${s("parte", "Parte", ["Calentamiento", "Principal", "Vuelta a la calma"])}${s("carga", "Carga", Object.keys(CARGAS))}${s("sector", "Sector", ["Inicio", "Creación", "Finalización"])}${s("tipo", "Tipo", LISTAS.tipo[1])}${s("edad", "Edad", EDADES)}<input type="number" inputmode="numeric" min="1" data-f="jug" aria-label="Máximo de jugadores" placeholder="Máx. jugadores" value="${h(f.jug)}"><select data-f="origen" aria-label="Origen">${opcion("", "Todos los orígenes", f.origen)}${opcion("mios", "Creados por mí", f.origen)}${opcion("club", "Creados en el club", f.origen)}${fu.map((x) => opcion(`f:${x}`, x, f.origen)).join("")}</select></div>`;
   }
-  const tarjeta = (e) => { const f = e.ficha; return `<button type="button" class="ses-ej" data-ej="${h(e.id)}">${dibujo(e)}<strong>${h(f.nombre)}</strong><span>${chip(f.carga)}${e.visibilidad === "privada" ? '<span class="ses-c ses-c-x">Privado</span>' : ""}</span><small>${h([f.tipo, minutos(f) ? `${minutos(f)} min` : "", num(f.jug) ? `${f.jug} jug.` : ""].filter(Boolean).join(" · "))}</small><small>${h(autorDe(e))}</small></button>`; };
+  const tarjeta = (e) => { const f = e.ficha; return `<button type="button" class="ses-ej" data-ej="${h(e.id)}">${dibujo(e)}<strong>${h(f.nombre)}</strong><span>${chip(f.carga)}${e.visibilidad === "privada" ? '<span class="ses-c ses-c-x">Privado</span>' : ""}</span><small>${h([{ "Fútbol 7": "F7", "Fútbol 11": "F11" }[modalidad(f)] || "F7 y F11", f.tipo, minutos(f) ? `${minutos(f)} min` : "", num(f.jug) ? `${f.jug} jug.` : ""].filter(Boolean).join(" · "))}</small><small>${h(autorDe(e))}</small></button>`; };
   // Lista con filtros: se usa igual en la pantalla Ejercicios y al elegir uno para la sesión.
   function montaLista(raiz, f, alTocar, ordena) {
     let max = 48;
@@ -357,6 +367,7 @@ const Sesiones = (() => {
       vigila(lista);
     };
     raiz.querySelector(".ses-filtros").addEventListener("input", (e) => { const k = e.target.dataset.f; if (!k) return; f[k] = e.target.value; max = 48; pinta(); });
+    raiz.querySelector(".ses-mod").addEventListener("click", (e) => { const b = e.target.closest("[data-mod]"); if (!b) return; f.mod = b.dataset.mod; b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); max = 48; pinta(); });
     lista.addEventListener("click", (e) => { if (e.target.closest("[data-mas-lista]")) { max += 48; pinta(); return; } const t = e.target.closest("[data-ej]"); if (t && db.ej.has(t.dataset.ej)) alTocar(db.ej.get(t.dataset.ej)); });
     pinta(); return pinta;
   }
@@ -367,16 +378,16 @@ const Sesiones = (() => {
     return `${cinta()}<div class="ses-barra"><p class="meta" data-cuenta></p><div class="ses-nav">${isClubCoordinator() ? '<button type="button" class="secondary-button" data-s="importa">Importar archivo</button><input type="file" accept=".json,application/json" data-archivo hidden>' : ""}<button type="button" class="primary-button" data-s="nuevo">Nuevo ejercicio</button></div></div>${htmlFiltros(ui.filtros)}<div class="ses-lista" data-lista></div>`;
   }
   function elegir(parte, cargaDia, alElegir) {
-    const f = { parte: ["Calentamiento", "Principal", "Vuelta a la calma"][parte], edad: edadEquipo() };
+    const f = { parte: ["Calentamiento", "Principal", "Vuelta a la calma"][parte], edad: edadEquipo(), mod: modEquipo() };
     const v = ventana(`<div class="ses-cab"><h2>Elegir ejercicio</h2><div><button type="button" class="primary-button" data-n>Nuevo ejercicio</button><button type="button" class="secondary-button" data-cerrar>Cerrar</button></div></div><div class="ses-cuerpo"><p class="meta"><span data-cuenta></span> para ${PARTES[parte].toLowerCase()}${cargaDia && parte === 1 ? `. Primero, los de ${CARGAS[cargaDia][1].toLowerCase()}` : ""}.</p>${htmlFiltros(f)}<div class="ses-lista" data-lista></div></div>`, "ses-grande");
     const coge = (e) => { v.close(); alElegir(e); };
     const orden = (r) => (cargaDia && parte === 1 ? [...r].sort((a, b) => (b.ficha.carga === cargaDia) - (a.ficha.carga === cargaDia)) : r);
     const pinta = montaLista(v, f, (e) => detalle(e, true, () => coge(e), pinta), orden);
-    v.querySelector("[data-n]").onclick = () => editorEjercicio(null, (e) => coge(e), { parte: LISTAS.parte[1][parte ? parte + 1 : 0], carga: parte === 1 ? cargaDia : "" });
+    v.querySelector("[data-n]").onclick = () => editorEjercicio(null, (e) => coge(e), { parte: LISTAS.parte[1][parte ? parte + 1 : 0], carga: parte === 1 ? cargaDia : "", modalidad: f.mod });
   }
   function detalle(e, acciones = true, elegirEste = null, trasCambio = () => {}) {
     const f = e.ficha, url = safeExternalUrl(f.enlace || ""), vid = safeExternalUrl(f.video || ""), ed = acciones && puedeEditar(e);
-    const datos = [["Espacio", espacio(f)], ["Jugadores", f.jug], ["Por jugador", m2(f) ? `${m2(f)} m²` : ""], ["Series", num(f.series) && num(f.min) ? `${f.series} x ${fm(num(f.min))} min` : ""], ["Descanso", num(f.desc2) ? `${fm(num(f.desc2))} min` : ""], ["Exigencia", f.exig ? `${f.exig} de 10` : ""], ["Fase", f.fase], ["Sector", f.sector], ["Línea", f.linea], ["Edad", f.desde ? `${f.desde} a ${f.hasta || "Regional"}` : ""]].filter((x) => x[1]);
+    const datos = [["Espacio", espacio(f)], ["Jugadores", f.jug], ["Por jugador", m2(f) ? `${m2(f)} m²` : ""], ["Series", num(f.series) && num(f.min) ? `${f.series} x ${fm(num(f.min))} min` : ""], ["Descanso", num(f.desc2) ? `${fm(num(f.desc2))} min` : ""], ["Exigencia", f.exig ? `${f.exig} de 10` : ""], ["Fase", f.fase], ["Sector", f.sector], ["Línea", f.linea], ["Modalidad", modalidad(f) === "Los dos" ? "Fútbol 7 y fútbol 11" : modalidad(f)], ["Edad", f.desde ? `${f.desde} a ${f.hasta || "Regional"}` : ""]].filter((x) => x[1]);
     const v = ventana(`<div class="ses-cab"><h2>${h(f.nombre)}</h2><div>${elegirEste ? '<button type="button" class="primary-button" data-d="elige">Añadir a la sesión</button>' : ""}<button type="button" class="secondary-button" data-cerrar>Cerrar</button></div></div>
       <div class="ses-cuerpo ses-detalle">${dibujo(e)}<div><p>${chip(f.carga)} ${h([f.tipo, f.parte].filter(Boolean).join(" · "))}</p><dl>${datos.map(([a, b]) => `<div><dt>${a}</dt><dd>${h(b)}</dd></div>`).join("")}</dl>
         ${[["Descripción", f.desc], ["Reglas", f.reglas], ["Variantes", f.variantes], ["Puntos clave", f.claves]].filter((x) => x[1]).map(([a, b]) => `<h3>${a}</h3><p class="ses-txt">${h(b)}</p>`).join("")}
@@ -395,7 +406,7 @@ const Sesiones = (() => {
 
   // ---------- Editor de ejercicio ----------
   function editorEjercicio(orig, alGuardar, inicio = {}) {
-    const nuevo = !orig?.id, f = orig ? clon(orig.ficha) : { ...inicio };
+    const nuevo = !orig?.id, f = orig ? { ...clon(orig.ficha), modalidad: modalidad(orig.ficha) } : { ...inicio };
     let foto = orig?.con_imagen ? orig.imagen || db.img.get(orig.id) || "" : "", fotoNueva = nuevo && foto ? foto : "", usaFoto = Boolean(orig?.con_imagen), sucio = false, dib = orig?.dibujo || Pizarra.vacia();
     const ent = (k, n, x = "") => `<label>${n}<input data-c="${k}" value="${h(f[k])}" ${x}></label>`, area = (k, n, r, p = "") => `<label>${n}<textarea data-c="${k}" rows="${r}" maxlength="4000" placeholder="${p}">${h(f[k])}</textarea></label>`;
     const v = ventana(`<div class="ses-cab"><h2>${nuevo ? "Nuevo ejercicio" : "Editar ejercicio"}</h2><div><button type="button" class="primary-button" data-e="guarda">Guardar</button><button type="button" class="secondary-button" data-cerrar>Cerrar</button></div></div>
@@ -446,9 +457,12 @@ const Sesiones = (() => {
     let L;
     try { const j = JSON.parse(await archivo.text()); L = (j.v === 1 && Array.isArray(j.ejercicios) ? j.ejercicios : []).filter((e) => typeof e.id === "string" && e.ficha?.nombre && ["comun", "privada"].includes(e.visibilidad)); } catch { L = []; }
     if (!L.length) { avisa("Ese archivo no tiene ejercicios para importar."); return; }
+    // A los que ya están no se les toca nada, salvo ponerles el dibujo si no tienen.
+    const sinDibujo = L.filter((e) => { const y = db.ej.get(e.id); return y && buenaImagen(e.imagen) && !conDibujo(y) && puedeEditar(y); });
     L = L.filter((e) => !db.ej.has(e.id));
-    if (!L.length) { avisa("Todos esos ejercicios ya están en la biblioteca."); return; }
-    if (!confirm(`Se van a añadir ${L.length} ejercicios: ${L.filter((e) => e.visibilidad === "comun").length} comunes y ${L.filter((e) => e.visibilidad === "privada").length} privados. ¿Seguir?`)) return;
+    if (!L.length && !sinDibujo.length) { avisa("Todos esos ejercicios ya están en la biblioteca."); return; }
+    const plan = [L.length ? `Se van a añadir ${L.length} ejercicios: ${L.filter((e) => e.visibilidad === "comun").length} comunes y ${L.filter((e) => e.visibilidad === "privada").length} privados.` : "", sinDibujo.length ? `Se pondrá el dibujo a ${sinDibujo.length} que ya están.` : ""].filter(Boolean).join(" ");
+    if (!confirm(`${plan} ¿Seguir?`)) return;
     const texto = boton.textContent, cab = { Prefer: "resolution=ignore-duplicates,return=minimal" };
     const ok = await intenta(boton, async () => {
       for (let i = 0; i < L.length; i += 20) {
@@ -460,8 +474,10 @@ const Sesiones = (() => {
         p.forEach((e) => db.ej.set(e.id, { id: e.id, autor: miEmail(), visibilidad: e.visibilidad, ficha: e.ficha, dibujo: null, con_imagen: im.includes(e) }));
       }
       if (db.modo === "prueba") await guardaPrueba();
+      let n = 0;
+      for (const e of sinDibujo) { boton.textContent = `Dibujos ${++n} de ${sinDibujo.length}`; await guardaEjercicio({ ...db.ej.get(e.id), con_imagen: true }, false, e.imagen); }
     });
-    boton.textContent = texto; if (ok) avisa(`${L.length} ejercicios añadidos.`); repinta();
+    boton.textContent = texto; if (ok) avisa([L.length ? `${L.length} ejercicios añadidos.` : "", sinDibujo.length ? `${sinDibujo.length} dibujos añadidos.` : ""].filter(Boolean).join(" ")); repinta();
   }
 
   // ---------- Enlace con la app ----------
@@ -482,7 +498,7 @@ const Sesiones = (() => {
       if (k.ve) { ui.lunes = lunesDe(k.ve); ui.vista = "semana"; repinta(); }
       if (k.crea) editorSesion(nuevaSesion(k.crea), true);
       if (k.abre && db.ses.has(k.abre)) editorSesion(db.ses.get(k.abre));
-      if (k.s === "nuevo") editorEjercicio(null, () => {}, { hasta: "Regional" });
+      if (k.s === "nuevo") editorEjercicio(null, () => {}, ui.filtros.mod ? { modalidad: ui.filtros.mod } : { hasta: "Regional" });
       if (k.s === "importa") r.querySelector("[data-archivo]").click();
       if (k.dia) { const d = new Set(diasEquipo()), n = Number(k.dia); if (d.has(n)) d.delete(n); else d.add(n); if (await intenta(t, () => guardaSesion({ id: `cfg:${state.activeTeamId}`, equipo: state.activeTeamId, fecha: null, datos: { dias: [...d].sort() } }))) repinta(); }
       if (k.s === "objetivos") { const objetivos = r.querySelector("#ses-objetivos").value.trim(); if (await intenta(t, () => guardaSesion({ id: `sem:${state.activeTeamId}:${ui.lunes}`, equipo: state.activeTeamId, fecha: null, datos: { objetivos } }))) avisa("Objetivos guardados."); }
