@@ -64,3 +64,4 @@
 @media print{body:has(>.ses-papel){background:#fff}body:has(>.ses-papel)>*:not(.ses-papel){display:none!important}.ses-papel{display:block;color:#111;font-size:12px}.ses-papel h3{break-after:avoid;margin-top:12px}.ses-papel article{grid-template-columns:2fr 3fr;margin:8px 0}.ses-papel .ses-dib{align-self:start;background:none}.ses-papel .ses-c,.ses-papel .ses-dib{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{margin:12mm}}
 
 .ses-mod{margin-bottom:8px}.ses-mod button{flex:1;min-height:44px}
+.ses-sec{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}.ses-sec h3{margin:0;font-size:1.05rem;color:#12213f}.ses-sec h3 span{font-weight:400;color:#5b6678}

@@ -338,6 +338,7 @@ const Sesiones = (() => {
       const x = e.ficha;
       if (f.parte && !(x.parte === f.parte || (x.parte === "Calentamiento o principal" && ["Calentamiento", "Principal"].includes(f.parte)))) return false;
       if (f.mod && ![f.mod, "Los dos"].includes(modalidad(x))) return false;
+      if (f.seccion && seccionDe(e) !== f.seccion) return false;
       if (["tipo", "carga"].some((k) => f[k] && x[k] !== f[k])) return false;
       if (f.sector && x.sector !== f.sector && x.sector !== "Todos") return false;
       if (ed >= 0 && ((x.desde && EDADES.indexOf(x.desde) > ed) || (x.hasta && EDADES.indexOf(x.hasta) < ed))) return false;
@@ -349,11 +350,14 @@ const Sesiones = (() => {
       return q.every((p) => t.includes(p));
     }).sort((a, b) => conDibujo(b) - conDibujo(a)); // primero los que tienen dibujo
   }
+  // Secciones de la biblioteca: cada una junta varios tipos.
+  const SECCIONES = [["Rondos", ["Rondo"]], ["Juegos de posición y posesión", ["Juego de posición", "Posesión"]], ["Espacios reducidos y duelos", ["Espacio reducido", "Partido reducido", "Enfrentamiento"]], ["Situaciones tácticas", ["Situación táctica", "Evoluciones"]], ["Finalización", ["Finalización"]], ["Partidos tácticos", ["Partido condicionado"]], ["Balón parado", ["ABP"]], ["Porteros", ["Porteros"]], ["Físico y pases", ["Físico", "Rueda de pases"]], ["Juegos y estiramientos", ["Lúdico", "Estiramientos"]]];
+  const seccionDe = (e) => (SECCIONES.find((x) => x[1].includes(e.ficha.tipo)) || ["Sin sección"])[0];
   const opcion = (v, t, s) => `<option value="${h(v)}" ${v === s ? "selected" : ""}>${h(t)}</option>`;
   function htmlFiltros(f) {
     const fu = [...new Set([...db.ej.values()].map((e) => e.ficha.fuente).filter(Boolean))].sort();
     const s = (k, n, o) => `<select data-f="${k}" aria-label="${n}">${opcion("", n, f[k])}${o.map((x) => opcion(x, x, f[k])).join("")}</select>`;
-    return `<div class="ses-seg ses-mod" role="group" aria-label="Modalidad">${["", ...MODALIDADES.slice(0, 2)].map((x) => `<button type="button" data-mod="${x}" aria-pressed="${(f.mod || "") === x}">${x || "Todos"}</button>`).join("")}</div><div class="ses-filtros"><input type="search" data-f="q" aria-label="Buscar" placeholder="Buscar ejercicio" value="${h(f.q)}">${s("parte", "Parte", ["Calentamiento", "Principal", "Vuelta a la calma"])}${s("carga", "Carga", Object.keys(CARGAS))}${s("sector", "Sector", ["Inicio", "Creación", "Finalización"])}${s("tipo", "Tipo", LISTAS.tipo[1])}${s("edad", "Edad", EDADES)}<input type="number" inputmode="numeric" min="1" data-f="jug" aria-label="Máximo de jugadores" placeholder="Máx. jugadores" value="${h(f.jug)}"><select data-f="origen" aria-label="Origen">${opcion("", "Todos los orígenes", f.origen)}${opcion("mios", "Creados por mí", f.origen)}${opcion("club", "Creados en el club", f.origen)}${fu.map((x) => opcion(`f:${x}`, x, f.origen)).join("")}</select></div>`;
+    return `<div class="ses-seg ses-mod" role="group" aria-label="Modalidad">${["", ...MODALIDADES.slice(0, 2)].map((x) => `<button type="button" data-mod="${x}" aria-pressed="${(f.mod || "") === x}">${x || "Todos"}</button>`).join("")}</div><div class="ses-filtros"><input type="search" data-f="q" aria-label="Buscar" placeholder="Buscar ejercicio" value="${h(f.q)}">${s("parte", "Parte", ["Calentamiento", "Principal", "Vuelta a la calma"])}${s("carga", "Carga", Object.keys(CARGAS))}${s("sector", "Sector", ["Inicio", "Creación", "Finalización"])}${s("seccion", "Sección", SECCIONES.map((x) => x[0]))}${s("edad", "Edad", EDADES)}<input type="number" inputmode="numeric" min="1" data-f="jug" aria-label="Máximo de jugadores" placeholder="Máx. jugadores" value="${h(f.jug)}"><select data-f="origen" aria-label="Origen">${opcion("", "Todos los orígenes", f.origen)}${opcion("mios", "Creados por mí", f.origen)}${opcion("club", "Creados en el club", f.origen)}${fu.map((x) => opcion(`f:${x}`, x, f.origen)).join("")}</select></div>`;
   }
   const tarjeta = (e) => { const f = e.ficha; return `<button type="button" class="ses-ej" data-ej="${h(e.id)}">${dibujo(e)}<strong>${h(f.nombre)}</strong><span>${chip(f.carga)}${e.visibilidad === "privada" ? '<span class="ses-c ses-c-x">Privado</span>' : ""}</span><small>${h([{ "Fútbol 7": "F7", "Fútbol 11": "F11" }[modalidad(f)] || "F7 y F11", f.tipo, minutos(f) ? `${minutos(f)} min` : "", num(f.jug) ? `${f.jug} jug.` : ""].filter(Boolean).join(" · "))}</small><small>${h(autorDe(e))}</small></button>`; };
   // Lista con filtros: se usa igual en la pantalla Ejercicios y al elegir uno para la sesión.
@@ -363,12 +367,14 @@ const Sesiones = (() => {
     const pinta = () => {
       let r = filtra(f); if (ordena) r = ordena(r);
       cuenta.textContent = `${r.length} ${r.length === 1 ? "ejercicio" : "ejercicios"}`;
-      lista.innerHTML = r.length ? r.slice(0, max).map(tarjeta).join("") + (r.length > max ? '<button type="button" class="ses-hueco" data-mas-lista>Ver más</button>' : "") : `<div class="empty-state">${db.ej.size ? "Ningún ejercicio cumple esos filtros." : "La biblioteca está vacía. Crea el primer ejercicio."}</div>`;
+      const grupos = f.seccion || f.q ? [] : [...SECCIONES.map((x) => x[0]), "Sin sección"].map((n) => [n, r.filter((e) => seccionDe(e) === n)]).filter((g) => g[1].length);
+      if (grupos.length > 1) lista.innerHTML = grupos.map(([n, g]) => `<div class="ses-sec"><h3>${h(n)} <span>${g.length}</span></h3>${g.length > 4 ? `<button type="button" class="secondary-button" data-sec="${h(n)}" aria-label="Ver todos: ${h(n)}">Ver todos</button>` : ""}</div>${g.slice(0, 4).map(tarjeta).join("")}`).join("");
+      else lista.innerHTML = r.length ? r.slice(0, max).map(tarjeta).join("") + (r.length > max ? '<button type="button" class="ses-hueco" data-mas-lista>Ver más</button>' : "") : `<div class="empty-state">${db.ej.size ? "Ningún ejercicio cumple esos filtros." : "La biblioteca está vacía. Crea el primer ejercicio."}</div>`;
       vigila(lista);
     };
     raiz.querySelector(".ses-filtros").addEventListener("input", (e) => { const k = e.target.dataset.f; if (!k) return; f[k] = e.target.value; max = 48; pinta(); });
     raiz.querySelector(".ses-mod").addEventListener("click", (e) => { const b = e.target.closest("[data-mod]"); if (!b) return; f.mod = b.dataset.mod; b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); max = 48; pinta(); });
-    lista.addEventListener("click", (e) => { if (e.target.closest("[data-mas-lista]")) { max += 48; pinta(); return; } const t = e.target.closest("[data-ej]"); if (t && db.ej.has(t.dataset.ej)) alTocar(db.ej.get(t.dataset.ej)); });
+    lista.addEventListener("click", (e) => { if (e.target.closest("[data-mas-lista]")) { max += 48; pinta(); return; } const sec = e.target.closest("[data-sec]"); if (sec) { f.seccion = sec.dataset.sec; raiz.querySelector('[data-f="seccion"]').value = f.seccion; max = 48; pinta(); raiz.querySelector(".ses-mod").scrollIntoView({ block: "start" }); return; } const t = e.target.closest("[data-ej]"); if (t && db.ej.has(t.dataset.ej)) alTocar(db.ej.get(t.dataset.ej)); });
     pinta(); return pinta;
   }
   function htmlBiblioteca() {
@@ -457,11 +463,12 @@ const Sesiones = (() => {
     let L;
     try { const j = JSON.parse(await archivo.text()); L = (j.v === 1 && Array.isArray(j.ejercicios) ? j.ejercicios : []).filter((e) => typeof e.id === "string" && e.ficha?.nombre && ["comun", "privada"].includes(e.visibilidad)); } catch { L = []; }
     if (!L.length) { avisa("Ese archivo no tiene ejercicios para importar."); return; }
-    // A los que ya están no se les toca nada, salvo ponerles el dibujo si no tienen.
-    const sinDibujo = L.filter((e) => { const y = db.ej.get(e.id); return y && buenaImagen(e.imagen) && !conDibujo(y) && puedeEditar(y); });
+    // A los que ya están solo se les completa lo que les falte: el dibujo y la modalidad.
+    const faltaDib = (e, y) => buenaImagen(e.imagen) && !conDibujo(y), faltaMod = (e, y) => MODALIDADES.includes(e.ficha.modalidad) && !y.ficha.modalidad;
+    const sinDibujo = L.filter((e) => { const y = db.ej.get(e.id); return y && puedeEditar(y) && (faltaDib(e, y) || faltaMod(e, y)); });
     L = L.filter((e) => !db.ej.has(e.id));
     if (!L.length && !sinDibujo.length) { avisa("Todos esos ejercicios ya están en la biblioteca."); return; }
-    const plan = [L.length ? `Se van a añadir ${L.length} ejercicios: ${L.filter((e) => e.visibilidad === "comun").length} comunes y ${L.filter((e) => e.visibilidad === "privada").length} privados.` : "", sinDibujo.length ? `Se pondrá el dibujo a ${sinDibujo.length} que ya están.` : ""].filter(Boolean).join(" ");
+    const plan = [L.length ? `Se van a añadir ${L.length} ejercicios: ${L.filter((e) => e.visibilidad === "comun").length} comunes y ${L.filter((e) => e.visibilidad === "privada").length} privados.` : "", sinDibujo.length ? `Se completarán ${sinDibujo.length} que ya están (dibujo o modalidad).` : ""].filter(Boolean).join(" ");
     if (!confirm(`${plan} ¿Seguir?`)) return;
     const texto = boton.textContent, cab = { Prefer: "resolution=ignore-duplicates,return=minimal" };
     const ok = await intenta(boton, async () => {
@@ -475,9 +482,9 @@ const Sesiones = (() => {
       }
       if (db.modo === "prueba") await guardaPrueba();
       let n = 0;
-      for (const e of sinDibujo) { boton.textContent = `Dibujos ${++n} de ${sinDibujo.length}`; await guardaEjercicio({ ...db.ej.get(e.id), con_imagen: true }, false, e.imagen); }
+      for (const e of sinDibujo) { const y = db.ej.get(e.id), d = faltaDib(e, y); boton.textContent = `Completando ${++n} de ${sinDibujo.length}`; await guardaEjercicio({ ...y, ficha: faltaMod(e, y) ? { ...y.ficha, modalidad: e.ficha.modalidad } : y.ficha, con_imagen: y.con_imagen || d }, false, d ? e.imagen : ""); }
     });
-    boton.textContent = texto; if (ok) avisa([L.length ? `${L.length} ejercicios añadidos.` : "", sinDibujo.length ? `${sinDibujo.length} dibujos añadidos.` : ""].filter(Boolean).join(" ")); repinta();
+    boton.textContent = texto; if (ok) avisa([L.length ? `${L.length} ejercicios añadidos.` : "", sinDibujo.length ? `${sinDibujo.length} completados.` : ""].filter(Boolean).join(" ")); repinta();
   }
 
   // ---------- Enlace con la app ----------
